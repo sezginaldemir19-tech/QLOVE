@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0f1115;
+    color: #f4f1ea;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.font-display {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@property --qlove-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes qlove-rim-rotate {
+  from {
+    --qlove-angle: 0deg;
+  }
+  to {
+    --qlove-angle: 360deg;
+  }
+}
+
+.qlove-aura-frame {
+  position: relative;
+  border-radius: 1rem;
+  isolation: isolate;
+}
+
+.qlove-aura-frame::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: var(--qlove-rim-gradient, rgba(255, 255, 255, 0.08));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.qlove-aura-ring {
+  position: relative;
+  isolation: isolate;
+}
+
+.qlove-aura-ring::before {
+  content: "";
+  position: absolute;
+  inset: -2.5px;
+  border-radius: inherit;
+  padding: 2px;
+  background: var(--qlove-rim-gradient, rgba(255, 255, 255, 0.14));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.qlove-tier-starter {
+  --qlove-rim-gradient: rgba(255, 255, 255, 0.1);
+}
+
+.qlove-tier-copper {
+  --qlove-rim-gradient: conic-gradient(
+    from var(--qlove-angle),
+    rgba(244, 96, 54, 0.25),
+    #f46036,
+    #fb923c,
+    rgba(244, 96, 54, 0.2)
+  );
+}
+
+.qlove-tier-teal {
+  --qlove-rim-gradient: conic-gradient(
+    from var(--qlove-angle),
+    rgba(46, 196, 182, 0.22),
+    #2ec4b6,
+    #38bdf8,
+    rgba(46, 196, 182, 0.22)
+  );
+}
+
+.qlove-tier-gold {
+  --qlove-rim-gradient: conic-gradient(
+    from var(--qlove-angle),
+    rgba(245, 158, 11, 0.3),
+    #f59e0b,
+    #fde68a,
+    #f46036,
+    rgba(245, 158, 11, 0.3)
+  );
+}
+
+.qlove-tier-prismatic {
+  --qlove-rim-gradient: conic-gradient(
+    from var(--qlove-angle),
+    #f46036,
+    #f59e0b,
+    #2ec4b6,
+    #ec4899,
+    #f46036
+  );
+}
+
+.qlove-tier-copper::before {
+  animation: qlove-rim-rotate 9s linear infinite;
+}
+
+.qlove-tier-teal::before {
+  animation: qlove-rim-rotate 7s linear infinite;
+}
+
+.qlove-tier-gold::before {
+  animation: qlove-rim-rotate 5.5s linear infinite;
+}
+
+.qlove-tier-prismatic::before {
+  animation: qlove-rim-rotate 4.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qlove-tier-copper::before,
+  .qlove-tier-teal::before,
+  .qlove-tier-gold::before,
+  .qlove-tier-prismatic::before {
+    animation: none;
+  }
+}
+

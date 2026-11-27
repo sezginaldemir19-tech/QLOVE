@@ -1,0 +1,8 @@
+{
+  "name": "Remix Frekans — Seviye \u0026 Uyum Bilgi Yarışması",
+  "description": "Benzer seviyedeki oyuncuların ilgi alanlarına dayalı hızlı bilgi yarışmasıyla birbirini keşfettiği ve karşılıklı onayla arkadaş olabildiği eşleşme oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

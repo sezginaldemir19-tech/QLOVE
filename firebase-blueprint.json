@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile for QLove same-city quiz matchmaking.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Player nickname shown in matches.",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "gender": {
+          "type": "string",
+          "description": "Player gender used for opposite-gender matchmaking.",
+          "enum": ["female", "male"]
+        },
+        "cityName": {
+          "type": "string",
+          "description": "Display name of the selected city.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "cityNormalizedKey": {
+          "type": "string",
+          "description": "Normalized ASCII slug of the city.",
+          "minLength": 2,
+          "maxLength": 60,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "cityLat": {
+          "type": "number",
+          "description": "Latitude of selected city."
+        },
+        "cityLng": {
+          "type": "number",
+          "description": "Longitude of selected city."
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color for player avatar.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "interests": {
+          "type": "array",
+          "description": "Selected interest IDs (2 to 5 items)."
+        },
+        "level": {
+          "type": "number",
+          "description": "Quiz skill level from 1 to 10."
+        },
+        "paceStyle": {
+          "type": "string",
+          "description": "Decision pace style from calibration.",
+          "enum": ["fast", "balanced", "thoughtful"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "nickname",
+        "gender",
+        "cityName",
+        "cityNormalizedKey",
+        "cityLat",
+        "cityLng",
+        "avatarColor",
+        "interests",
+        "level",
+        "paceStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchHistoryRecord": {
+      "title": "MatchHistoryRecord",
+      "description": "Completed match summary and compatibility statistics for a player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this match record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Match room identifier.",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "opponentNickname": {
+          "type": "string",
+          "description": "Opponent display nickname.",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "opponentGender": {
+          "type": "string",
+          "description": "Opponent gender.",
+          "enum": ["female", "male"]
+        },
+        "opponentAvatarColor": {
+          "type": "string",
+          "description": "Opponent avatar hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "opponentLevel": {
+          "type": "number",
+          "description": "Opponent level (1 to 10)."
+        },
+        "cityName": {
+          "type": "string",
+          "description": "City where the match occurred.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "yourScore": {
+          "type": "number",
+          "description": "Player total quiz points."
+        },
+        "opponentScore": {
+          "type": "number",
+          "description": "Opponent total quiz points."
+        },
+        "harmonyScore": {
+          "type": "number",
+          "description": "Final compatibility score percentage (0 to 100)."
+        },
+        "initialHarmony": {
+          "type": "number",
+          "description": "Initial compatibility score before round 1."
+        },
+        "outcome": {
+          "type": "string",
+          "description": "Match conclusion status.",
+          "enum": ["friends", "closed"]
+        },
+        "isPractice": {
+          "type": "boolean",
+          "description": "Whether the match was played against a practice challenger."
+        },
+        "sharedInterests": {
+          "type": "array",
+          "description": "Shared interest IDs."
+        },
+        "discoveredTraits": {
+          "type": "array",
+          "description": "Up to 5 personality traits discovered."
+        },
+        "topCloserPrompt": {
+          "type": "string",
+          "description": "Prompt of the question that yielded the highest harmony gain.",
+          "maxLength": 220
+        },
+        "topCloserDelta": {
+          "type": "number",
+          "description": "Harmony delta of the top question."
+        },
+        "playedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when match completed."
+        }
+      },
+      "required": [
+        "ownerId",
+        "roomId",
+        "opponentNickname",
+        "opponentGender",
+        "opponentAvatarColor",
+        "opponentLevel",
+        "cityName",
+        "yourScore",
+        "opponentScore",
+        "harmonyScore",
+        "initialHarmony",
+        "outcome",
+        "isPractice",
+        "sharedInterests",
+        "discoveredTraits",
+        "topCloserPrompt",
+        "topCloserDelta",
+        "playedAt"
+      ]
+    },
+    "FriendConnection": {
+      "title": "FriendConnection",
+      "description": "Mutually accepted friend from a completed QLove match.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "friendKey": {
+          "type": "string",
+          "description": "Identifier of the connected friend.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Friend nickname.",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "gender": {
+          "type": "string",
+          "description": "Friend gender.",
+          "enum": ["female", "male"]
+        },
+        "cityName": {
+          "type": "string",
+          "description": "Shared city display name.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Friend avatar hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "level": {
+          "type": "number",
+          "description": "Friend quiz level."
+        },
+        "harmonyScore": {
+          "type": "number",
+          "description": "Compatibility percentage from the match."
+        },
+        "sharedInterests": {
+          "type": "array",
+          "description": "Shared interest IDs."
+        },
+        "traits": {
+          "type": "array",
+          "description": "Discovered traits."
+        },
+        "connectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when mutual friendship was saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "friendKey",
+        "nickname",
+        "gender",
+        "cityName",
+        "avatarColor",
+        "level",
+        "harmonyScore",
+        "sharedInterests",
+        "traits",
+        "connectedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only QLove player profile document."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchHistoryRecord"
+      },
+      "description": "Owner-only history of completed QLove matches and compatibility statistics."
+    },
+    "/users/{userId}/friends/{friendId}": {
+      "schema": {
+        "$ref": "#/entities/FriendConnection"
+      },
+      "description": "Owner-only list of mutually accepted QLove friends."
+    }
+  }
+}

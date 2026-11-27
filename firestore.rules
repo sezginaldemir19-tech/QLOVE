@@ -1,0 +1,295 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidInterestList(items, minLen, maxLen) {
+      return items is list
+        && items.size() >= minLen
+        && items.size() <= maxLen
+        && items.hasOnly(['cinema', 'music', 'tech', 'science', 'travel', 'food', 'books', 'sports']);
+    }
+
+    function isValidTraitList(items) {
+      return items is list
+        && items.size() <= 5
+        && (items.size() == 0 || (items[0] is string && items[0].size() >= 1 && items[0].size() <= 80));
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'nickname',
+          'gender',
+          'cityName',
+          'cityNormalizedKey',
+          'cityLat',
+          'cityLng',
+          'avatarColor',
+          'interests',
+          'level',
+          'paceStyle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'nickname',
+          'gender',
+          'cityName',
+          'cityNormalizedKey',
+          'cityLat',
+          'cityLng',
+          'avatarColor',
+          'interests',
+          'level',
+          'paceStyle',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20
+        && data.gender in ['female', 'male']
+        && data.cityName is string && data.cityName.size() >= 2 && data.cityName.size() <= 60
+        && data.cityNormalizedKey is string && data.cityNormalizedKey.size() >= 2 && data.cityNormalizedKey.size() <= 60
+        && data.cityNormalizedKey.matches('^[a-z0-9\\-]+$')
+        && data.cityLat is number && data.cityLat >= -90 && data.cityLat <= 90
+        && data.cityLng is number && data.cityLng >= -180 && data.cityLng <= 180
+        && isValidHexColor(data.avatarColor)
+        && isValidInterestList(data.interests, 2, 5)
+        && data.level is number && data.level >= 1 && data.level <= 10
+        && data.paceStyle in ['fast', 'balanced', 'thoughtful']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MatchHistoryRecord
+    function isValidMatchRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'roomId',
+          'opponentNickname',
+          'opponentGender',
+          'opponentAvatarColor',
+          'opponentLevel',
+          'cityName',
+          'yourScore',
+          'opponentScore',
+          'harmonyScore',
+          'initialHarmony',
+          'outcome',
+          'isPractice',
+          'sharedInterests',
+          'discoveredTraits',
+          'topCloserPrompt',
+          'topCloserDelta',
+          'playedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'roomId',
+          'opponentNickname',
+          'opponentGender',
+          'opponentAvatarColor',
+          'opponentLevel',
+          'cityName',
+          'yourScore',
+          'opponentScore',
+          'harmonyScore',
+          'initialHarmony',
+          'outcome',
+          'isPractice',
+          'sharedInterests',
+          'discoveredTraits',
+          'topCloserPrompt',
+          'topCloserDelta',
+          'playedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.roomId is string && data.roomId.size() >= 3 && data.roomId.size() <= 64
+        && data.roomId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.opponentNickname is string && data.opponentNickname.size() >= 2 && data.opponentNickname.size() <= 20
+        && data.opponentGender in ['female', 'male']
+        && isValidHexColor(data.opponentAvatarColor)
+        && data.opponentLevel is number && data.opponentLevel >= 1 && data.opponentLevel <= 10
+        && data.cityName is string && data.cityName.size() >= 2 && data.cityName.size() <= 60
+        && data.yourScore is number && data.yourScore >= 0 && data.yourScore <= 5000
+        && data.opponentScore is number && data.opponentScore >= 0 && data.opponentScore <= 5000
+        && data.harmonyScore is number && data.harmonyScore >= 0 && data.harmonyScore <= 100
+        && data.initialHarmony is number && data.initialHarmony >= 0 && data.initialHarmony <= 100
+        && data.outcome in ['friends', 'closed']
+        && data.isPractice is bool
+        && isValidInterestList(data.sharedInterests, 0, 5)
+        && isValidTraitList(data.discoveredTraits)
+        && data.topCloserPrompt is string && data.topCloserPrompt.size() <= 220
+        && data.topCloserDelta is number && data.topCloserDelta >= -50 && data.topCloserDelta <= 50
+        && data.playedAt is timestamp;
+    }
+
+    // Validation Blueprint: FriendConnection
+    function isValidFriendConnection(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'friendKey',
+          'nickname',
+          'gender',
+          'cityName',
+          'avatarColor',
+          'level',
+          'harmonyScore',
+          'sharedInterests',
+          'traits',
+          'connectedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'friendKey',
+          'nickname',
+          'gender',
+          'cityName',
+          'avatarColor',
+          'level',
+          'harmonyScore',
+          'sharedInterests',
+          'traits',
+          'connectedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.friendKey is string && data.friendKey.size() >= 2 && data.friendKey.size() <= 64
+        && data.friendKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20
+        && data.gender in ['female', 'male']
+        && data.cityName is string && data.cityName.size() >= 2 && data.cityName.size() <= 60
+        && isValidHexColor(data.avatarColor)
+        && data.level is number && data.level >= 1 && data.level <= 10
+        && data.harmonyScore is number && data.harmonyScore >= 0 && data.harmonyScore <= 100
+        && isValidInterestList(data.sharedInterests, 0, 5)
+        && isValidTraitList(data.traits)
+        && data.connectedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nickname',
+          'gender',
+          'cityName',
+          'cityNormalizedKey',
+          'cityLat',
+          'cityLng',
+          'avatarColor',
+          'interests',
+          'level',
+          'paceStyle',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /matches/{matchId} {
+        allow get: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && isValidMatchRecord(incoming(), userId)
+          && incoming().playedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId)
+          && isValidId(matchId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /friends/{friendId} {
+        allow get: if isValidId(userId)
+          && isValidId(friendId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(friendId)
+          && isOwner(userId)
+          && isValidFriendConnection(incoming(), userId)
+          && incoming().connectedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(friendId)
+          && isOwner(userId)
+          && isValidFriendConnection(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().friendKey == existing().friendKey
+          && incoming().connectedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'nickname',
+            'gender',
+            'cityName',
+            'avatarColor',
+            'level',
+            'harmonyScore',
+            'sharedInterests',
+            'traits',
+            'connectedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId)
+          && isValidId(friendId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}
