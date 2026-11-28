@@ -1,4 +1,23 @@
+import 'dotenv/config';
 import express from 'express';
+import {
+  reverseGeocodeCity,
+  searchCities,
+  suggestMeetupSpots,
+  type SpotCategory,
+} from './server/osmPlaces.ts';
+import { getCityVibe } from './server/cityVibes.ts';
+import { sanitizeAvatar } from './src/shared/avatar.ts';
+import { clientIp, hit, isAllowedWsOrigin, rateLimit, securityHeaders } from './server/security.ts';
+import {
+  addFriendship,
+  areFriends,
+  claimProfile,
+  getHistory,
+  isValidProfileId,
+  lastMessages,
+  storeMessage,
+} from './server/socialStore.ts';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -36,10 +55,13 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const TOTAL_ROUNDS = 10;
-const QUICK_DURATION_SEC = 10;
-const DEEP_DURATION_SEC = 20;
-const REVEAL_DURATION_MS = 5000;
-const INTRO_DURATION_MS = 2600;
+// No visible countdown: a round ends as soon as both players have answered. These limits
+// are only a hidden safety net so an idle/disconnected player can't stall the match.
+const QUICK_DURATION_SEC = 45;
+const DEEP_DURATION_SEC = 45;
+// Fast flow: short look at the result, then straight to the next question.
+const REVEAL_DURATION_MS = 2200;
+const INTRO_DURATION_MS = 1600;
 
 const VALID_INTERESTS = new Set<string>(INTERESTS.map((i) => i.id));
 const AVATAR_COLORS = ['#F46036', '#2EC4B6', '#EAB308', '#EC4899', '#8B5CF6', '#3B82F6'];
@@ -51,6 +73,64 @@ interface ClientSession {
   playerKey: string;
   seenQuestionIds: Set<string>;
   roomId: string | null;
+  // Set by 'presence:hello' so friend messages reach every open tab/device of this player.
+  profileId?: string | null;
+  nickname?: string;
+}
+
+// profileId → open sockets (a player may have several tabs/devices)
+const presence = new Map<string, Set<string>>();
+
+function setPresence(session: ClientSession, profileId: string | null): void {
+  if (session.profileId) {
+    const set = presence.get(session.profileId);
+    set?.delete(session.socketId);
+    if (set && set.size === 0) presence.delete(session.profileId);
+  }
+  session.profileId = profileId;
+  if (profileId) {
+    if (!presence.has(profileId)) presence.set(profileId, new Set());
+    presence.get(profileId)!.add(session.socketId);
+  }
+}
+
+// Send a DM to every open connection of both people (each sees it under the other's id).
+function deliverDm(senderId: string, recipientId: string, msg: ChatMessage): void {
+  for (const sid of presence.get(senderId) ?? []) {
+    sendEvent(sid, { type: 'dm:message', friendId: recipientId, message: msg });
+  }
+  for (const sid of presence.get(recipientId) ?? []) {
+    sendEvent(sid, { type: 'dm:message', friendId: senderId, message: msg });
+  }
+}
+
+// A player can only have befriended a practice bot by finishing a match with it, so bot
+// friendships made before chats were stored are safe to recognise automatically.
+function rememberBotFriendship(playerId: string, friendId: string): void {
+  if (buildPracticeProfiles().some((p) => p.id === friendId)) addFriendship(playerId, friendId);
+}
+
+// Practice bots answer DMs too, so the feature feels alive while testing alone.
+function maybeBotReplyDm(playerId: string, botId: string): void {
+  const bot = buildPracticeProfiles().find((p) => p.id === botId);
+  if (!bot) return;
+  const replies = [
+    'Haha, aynen öyle! Bir ara yeni bir maçta kapışalım mı?',
+    'Mesajını görünce gülümsedim. Hafta sonu ne yapıyorsun?',
+    'Geçen maçtaki o soruyu hâlâ düşünüyorum, çok iyiydi.',
+    'Kahve mi çay mı? Bunu sormayı unutmuştum!',
+  ];
+  setTimeout(() => {
+    const reply: ChatMessage = {
+      id: nextId('msg'),
+      senderId: bot.id,
+      senderName: bot.nickname,
+      text: replies[Math.floor(Math.random() * replies.length)],
+      sentAt: Date.now(),
+    };
+    storeMessage(playerId, bot.id, reply);
+    deliverDm(bot.id, playerId, reply);
+  }, 1200);
 }
 
 interface RoomQuestionItem {
@@ -188,11 +268,24 @@ function sanitizeProfile(raw: unknown, fallbackId: string): PlayerProfile | null
     gender,
     city,
     avatarColor: rawColor,
+    avatar: sanitizeAvatar(obj.avatar),
     interests,
     level,
     paceStyle,
     stats,
   };
+}
+
+// A profile sent by the client keeps its id only if this connection proved ownership of it
+// (presence:hello with the device's secret key). Otherwise it plays under a throwaway guest id,
+// so nobody can be friended, messaged or recorded under someone else's identity.
+function sanitizeOwnProfile(session: ClientSession, raw: unknown): PlayerProfile | null {
+  const profile = sanitizeProfile(raw, session.socketId);
+  if (!profile) return null;
+  if (!session.profileId || profile.id !== session.profileId) {
+    profile.id = `guest-${session.socketId}`;
+  }
+  return profile;
 }
 
 function mergeSeenIds(session: ClientSession, playerKey: string, rawSeen?: unknown): void {
@@ -242,7 +335,135 @@ function removeFromQueue(socketId: string): void {
   if (idx !== -1) {
     waitingQueue.splice(idx, 1);
   }
+  queueJoinedAt.delete(socketId);
+  queueNotifiedTier.delete(socketId);
 }
+
+// ---- Matchmaking that widens over time -------------------------------------------------
+// With few players online, "same city, opposite gender, right now" rarely happens. The longer
+// someone waits, the farther we look: same city → ~150 km → ~400 km → ~1000 km.
+const queueJoinedAt = new Map<string, number>();
+const queueNotifiedTier = new Map<string, number>();
+const SEARCH_TIERS = [
+  { afterSec: 0, radiusKm: 0 },
+  { afterSec: 20, radiusKm: 150 },
+  { afterSec: 45, radiusKm: 400 },
+  { afterSec: 90, radiusKm: 1000 },
+];
+const SUGGEST_PRACTICE_AFTER_SEC = 45;
+
+function searchTierFor(socketId: string): number {
+  const waitedSec = (Date.now() - (queueJoinedAt.get(socketId) ?? Date.now())) / 1000;
+  let tier = 0;
+  for (let i = 0; i < SEARCH_TIERS.length; i++) {
+    if (waitedSec >= SEARCH_TIERS[i].afterSec) tier = i;
+  }
+  return tier;
+}
+
+function cityDistanceKm(a: CityLocation, b: CityLocation): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+
+// Both players must be willing: the pair is allowed within the smaller of their radii.
+function canPair(aId: string, a: PlayerProfile, bId: string, b: PlayerProfile): boolean {
+  if (a.gender === b.gender) return false;
+  if (a.city.normalizedKey === b.city.normalizedKey) return true;
+  const radius = Math.min(
+    SEARCH_TIERS[searchTierFor(aId)].radiusKm,
+    SEARCH_TIERS[searchTierFor(bId)].radiusKm
+  );
+  return radius > 0 && cityDistanceKm(a.city, b.city) <= radius;
+}
+
+function matchCost(a: PlayerProfile, b: PlayerProfile): number {
+  const levelDiff = Math.abs(a.level - b.level);
+  const bSet = new Set(b.interests);
+  const sharedCount = a.interests.filter((id) => bSet.has(id)).length;
+  const sameCity = a.city.normalizedKey === b.city.normalizedKey;
+  // Same city is always preferred; distance only matters once we widen the search.
+  const distancePenalty = sameCity ? 0 : 5 + cityDistanceKm(a.city, b.city) / 50;
+  return levelDiff * 4 - sharedCount * 2.5 + distancePenalty;
+}
+
+function queueStatusMessage(profile: PlayerProfile, tier: number): string {
+  const seekingLabel = profile.gender === 'female' ? 'erkek' : 'kadın';
+  const radius = SEARCH_TIERS[tier].radiusKm;
+  // (Phrased without Turkish case suffixes so any city name reads correctly.)
+  if (radius === 0) {
+    return `Şehir: ${profile.city.name} · Sv. ${profile.level} seviyene yakın bir ${seekingLabel} oyuncu aranıyor...`;
+  }
+  return `${profile.city.name} çevresinde ${radius} km içindeki ${seekingLabel} oyunculara da bakıyoruz...`;
+}
+
+function sendQueueStatus(socketId: string): void {
+  const session = clients.get(socketId);
+  if (!session?.profile) return;
+  const tier = searchTierFor(socketId);
+  const waitedSec = Math.round((Date.now() - (queueJoinedAt.get(socketId) ?? Date.now())) / 1000);
+  queueNotifiedTier.set(socketId, tier);
+  sendEvent(socketId, {
+    type: 'queue:waiting',
+    message: queueStatusMessage(session.profile, tier),
+    queueCount: waitingQueue.length,
+    radiusKm: SEARCH_TIERS[tier].radiusKm,
+    waitedSec,
+    suggestPractice: waitedSec >= SUGGEST_PRACTICE_AFTER_SEC,
+  });
+}
+
+// Pair everyone we can, longest-waiting players first.
+function tryPairQueue(): void {
+  let paired = false;
+  for (let i = 0; i < waitingQueue.length; i++) {
+    const aId = waitingQueue[i];
+    const aSession = clients.get(aId);
+    if (!aSession?.profile || aSession.ws.readyState !== WebSocket.OPEN) continue;
+
+    let bestJ = -1;
+    let bestCost = Infinity;
+    for (let j = 0; j < waitingQueue.length; j++) {
+      if (j === i) continue;
+      const bId = waitingQueue[j];
+      const bSession = clients.get(bId);
+      if (!bSession?.profile || bSession.ws.readyState !== WebSocket.OPEN) continue;
+      if (!canPair(aId, aSession.profile, bId, bSession.profile)) continue;
+      const cost = matchCost(aSession.profile, bSession.profile);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestJ = j;
+      }
+    }
+    if (bestJ === -1) continue;
+
+    const bId = waitingQueue[bestJ];
+    const bSession = clients.get(bId)!;
+    removeFromQueue(aId);
+    removeFromQueue(bId);
+    // The longer-waiting player hosts (their city sets the questions).
+    void createAndStartRoom(aSession, aSession.profile, bSession, bSession.profile!, false);
+    paired = true;
+    i = -1; // queue changed; start over
+  }
+  if (paired) broadcastLobbyStats();
+}
+
+setInterval(() => {
+  if (waitingQueue.length === 0) return;
+  tryPairQueue();
+  for (const id of waitingQueue) {
+    const waitedSec = (Date.now() - (queueJoinedAt.get(id) ?? Date.now())) / 1000;
+    const tierChanged = queueNotifiedTier.get(id) !== searchTierFor(id);
+    const practiceJustSuggested =
+      waitedSec >= SUGGEST_PRACTICE_AFTER_SEC && waitedSec < SUGGEST_PRACTICE_AFTER_SEC + 3;
+    if (tierChanged || practiceJustSuggested) sendQueueStatus(id);
+  }
+}, 3000);
 
 function createPlayerState(
   socketId: string | null,
@@ -475,10 +696,11 @@ function startRound(room: MatchRoom): void {
   // Practice challenger server-side decision scaled to round duration
   if (room.p2.isPracticeBot) {
     const bot = room.p2;
-    const baseMin = roundDurationSec === QUICK_DURATION_SEC ? 2100 : 3600;
-    const baseSpan = roundDurationSec === QUICK_DURATION_SEC ? 4200 : 6800;
+    // Bots answer quickly (1–3.5 s) so practice matches keep a fast rhythm.
+    const baseMin = 1000;
+    const baseSpan = 1800;
     const paceOffset =
-      bot.profile.paceStyle === 'fast' ? 0 : bot.profile.paceStyle === 'thoughtful' ? 1400 : 700;
+      bot.profile.paceStyle === 'fast' ? 0 : bot.profile.paceStyle === 'thoughtful' ? 700 : 350;
     const delayMs = Math.min((roundDurationSec - 1.5) * 1000, baseMin + paceOffset + Math.random() * baseSpan);
 
     room.botTimer = setTimeout(() => {
@@ -530,7 +752,10 @@ function evaluatePlayerChoice(
     player.traitsObserved.push(opt.trait);
   }
 
-  const speedFactor = Math.max(0, 1 - player.currentAnswer.timeMs / (durationSec * 1000));
+  // Speed bonus still rewards quick answers (full within ~0 s, none after 15 s), even though
+  // there's no visible countdown anymore.
+  const bonusWindowMs = Math.min(durationSec, 15) * 1000;
+  const speedFactor = Math.max(0, 1 - player.currentAnswer.timeMs / bonusWindowMs);
   let points = 0;
   let isCorrect: boolean | null = null;
 
@@ -776,6 +1001,8 @@ function resolveMutualDecision(room: MatchRoom): void {
 
   if (room.p1.decision && room.p2.decision) {
     room.phase = 'FRIENDS_CONNECTED';
+    // Remember the friendship so they can keep chatting after this match.
+    addFriendship(room.p1.profile.id, room.p2.profile.id);
     const icebreakers = buildIcebreakers(room);
 
     const summaryForP1: MatchSummaryPayload = {
@@ -823,6 +1050,7 @@ function resolveMutualDecision(room: MatchRoom): void {
           sentAt: Date.now(),
         };
         sendEvent(room.p1.socketId, { type: 'chat:message', message: welcome });
+        storeMessage(room.p1.profile.id, room.p2.profile.id, welcome);
       }, 650);
     }
   } else {
@@ -880,26 +1108,69 @@ function handleLeaveRoom(session: ClientSession): void {
 
 async function bootstrapServer() {
   const app = express();
-  app.use(express.json());
+  // Behind Render's proxy: trust its X-Forwarded-* headers for the real client IP / https.
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  app.use(express.json({ limit: '16kb' }));
+  // Per-IP limits. The city/place routes call free community services, and the question
+  // route spends our Gemini quota, so they're kept tight.
+  app.use('/api/geo', rateLimit('geo', 40, 60_000));
+  app.use('/api/places', rateLimit('places', 20, 60_000));
+  app.use('/api/city', rateLimit('city', 30, 60_000));
+  app.use('/api/questions', rateLimit('questions', 4, 60_000));
+  app.use('/api', rateLimit('api', 120, 60_000));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, online: clients.size, waiting: waitingQueue.length });
   });
 
-  app.get('/api/maps-config', (_req, res) => {
-    const apiKey =
-      process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-    res.json({ apiKey });
+  // Lobby hero: cinematic city photo + a city-specific line
+  app.get('/api/city/vibe', async (req, res) => {
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    try {
+      res.json(await getCityVibe(name));
+    } catch (err) {
+      console.warn('City vibe error:', err);
+      res.status(502).json({ error: 'Şehir bilgisi alınamadı.' });
+    }
   });
 
-  app.post('/api/places/suggest', async (req, res) => {
-    const apiKey =
-      process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-    if (!apiKey) {
-      res.status(503).json({ places: [], error: 'Google Haritalar anahtarı yapılandırılmamış.' });
+  // "Which city am I in?" — preselects the player's city from device location (any country)
+  app.get('/api/geo/reverse', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      res.status(400).json({ result: null, error: 'Geçersiz konum.' });
       return;
     }
+    try {
+      res.json({ result: await reverseGeocodeCity(lat, lng) });
+    } catch (err) {
+      console.warn('Reverse geocode error:', err);
+      res.status(502).json({ result: null, error: 'Konumdan şehir bulunamadı.' });
+    }
+  });
 
+  // City search for the profile picker (OpenStreetMap / Nominatim, no API key needed)
+  app.get('/api/geo/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const near =
+      Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+        ? { lat, lng }
+        : undefined;
+    try {
+      res.json({ results: await searchCities(q, near) });
+    } catch (err) {
+      console.warn('City search error:', err);
+      res.status(502).json({ results: [], error: 'Şehir arama servisine ulaşılamadı.' });
+    }
+  });
+
+  // Meetup spot suggestions (OpenStreetMap / Overpass, no API key needed)
+  app.post('/api/places/suggest', async (req, res) => {
     const body = req.body as {
       cityName?: unknown;
       lat?: unknown;
@@ -915,132 +1186,16 @@ async function bootstrapServer() {
       typeof body?.lat === 'number' && Number.isFinite(body.lat) ? body.lat : DEFAULT_CITY.lat;
     const lng =
       typeof body?.lng === 'number' && Number.isFinite(body.lng) ? body.lng : DEFAULT_CITY.lng;
-
-    const categoryMap: Record<string, { primaryType: string; queryText: string }> = {
-      cafe: { primaryType: 'cafe', queryText: 'popüler kahve dükkanı kafe' },
-      restaurant: { primaryType: 'restaurant', queryText: 'samimi bistro restoran' },
-      park: { primaryType: 'park', queryText: 'güzel park sahil yürüyüş' },
-      museum: { primaryType: 'museum', queryText: 'müze sanat galerisi' },
-    };
-    const catKey =
-      typeof body?.category === 'string' && categoryMap[body.category] ? body.category : 'cafe';
-    const cat = categoryMap[catKey];
-
-    type PlacesApiItem = {
-      id?: string;
-      displayName?: { text?: string };
-      formattedAddress?: string;
-      location?: { latitude?: number; longitude?: number };
-      rating?: number;
-      googleMapsUri?: string;
-    };
-
-    const mapPlaces = (items: PlacesApiItem[] | undefined) => {
-      const out: {
-        id: string;
-        name: string;
-        address: string;
-        lat: number;
-        lng: number;
-        rating?: number;
-        uri?: string;
-      }[] = [];
-      for (let i = 0; i < (items?.length ?? 0); i++) {
-        const p = items![i];
-        const pLat = p.location?.latitude;
-        const pLng = p.location?.longitude;
-        const pName = p.displayName?.text?.trim();
-        if (!pName || typeof pLat !== 'number' || typeof pLng !== 'number') continue;
-        out.push({
-          id: p.id || `spot-${i}-${pName}`,
-          name: pName,
-          address: p.formattedAddress || cityName,
-          lat: pLat,
-          lng: pLng,
-          rating: typeof p.rating === 'number' ? p.rating : undefined,
-          uri: p.googleMapsUri,
-        });
-      }
-      return out.slice(0, 3);
-    };
+    const validCategories: SpotCategory[] = ['cafe', 'restaurant', 'park', 'museum'];
+    const category = validCategories.includes(body?.category as SpotCategory)
+      ? (body.category as SpotCategory)
+      : 'cafe';
 
     try {
-      // 1. Primary: Places API (New) searchNearby
-      const nearbyRes = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask':
-            'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.rating',
-        },
-        body: JSON.stringify({
-          includedPrimaryTypes: [cat.primaryType],
-          maxResultCount: 4,
-          rankPreference: 'POPULARITY',
-          languageCode: 'tr',
-          regionCode: 'TR',
-          locationRestriction: {
-            circle: {
-              center: { latitude: lat, longitude: lng },
-              radius: 10000,
-            },
-          },
-        }),
-      });
-
-      if (nearbyRes.status === 429) {
-        res.status(429).json({ places: [], quotaExceeded: true });
-        return;
-      }
-
-      if (nearbyRes.ok) {
-        const nearbyJson = (await nearbyRes.json()) as { places?: PlacesApiItem[] };
-        const mapped = mapPlaces(nearbyJson.places);
-        if (mapped.length > 0) {
-          res.json({ places: mapped });
-          return;
-        }
-      }
-
-      // 2. Fallback: Places API (New) searchText
-      const textRes = await fetch('https://places.googleapis.com/v1/places:searchText', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-FieldMask':
-            'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.rating',
-        },
-        body: JSON.stringify({
-          textQuery: `${cityName} ${cat.queryText}`,
-          maxResultCount: 4,
-          languageCode: 'tr',
-          regionCode: 'TR',
-          locationBias: {
-            circle: {
-              center: { latitude: lat, longitude: lng },
-              radius: 15000,
-            },
-          },
-        }),
-      });
-
-      if (textRes.status === 429) {
-        res.status(429).json({ places: [], quotaExceeded: true });
-        return;
-      }
-
-      if (!textRes.ok) {
-        res.status(textRes.status).json({ places: [], error: 'Mekan araması başarısız oldu.' });
-        return;
-      }
-
-      const textJson = (await textRes.json()) as { places?: PlacesApiItem[] };
-      res.json({ places: mapPlaces(textJson.places) });
+      res.json({ places: await suggestMeetupSpots(cityName, lat, lng, category) });
     } catch (err) {
-      console.warn('Server Places suggest error:', err);
-      res.status(502).json({ places: [], error: 'Mekan servisine ulaşılamadı.' });
+      console.warn('Meetup spot search error:', err);
+      res.status(502).json({ places: [], error: 'Mekan servisine şu an ulaşılamadı. Biraz sonra tekrar dene.' });
     }
   });
 
@@ -1073,10 +1228,44 @@ async function bootstrapServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // Connections per IP (a few tabs/devices behind one home router are fine).
+  const connectionsPerIp = new Map<string, number>();
+  const MAX_CONNECTIONS_PER_IP = 12;
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 16 * 1024, // our messages are tiny; refuse oversized frames
+    verifyClient: (info, done) => {
+      if (!isAllowedWsOrigin(info.req)) return done(false, 403, 'Forbidden');
+      const ip = clientIp(info.req);
+      if ((connectionsPerIp.get(ip) ?? 0) >= MAX_CONNECTIONS_PER_IP) return done(false, 429, 'Too many connections');
+      if (!hit(`ws-connect:${ip}`, 30, 60_000)) return done(false, 429, 'Too many connections');
+      done(true);
+    },
+  });
 
-  wss.on('connection', (ws) => {
+  wss.on('error', (err) => console.warn('WebSocket server error:', err.message));
+  // Malformed HTTP from a client: answer 400 and drop that socket instead of throwing.
+  server.on('clientError', (_err, socket) => {
+    if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    else socket.destroy();
+  });
+
+  wss.on('connection', (ws, req) => {
     const socketId = nextId('sock');
+    const ip = clientIp(req);
+    connectionsPerIp.set(ip, (connectionsPerIp.get(ip) ?? 0) + 1);
+    // A bad frame (oversized, malformed…) must only drop THIS connection, never crash the
+    // server for everyone. Without an 'error' listener Node treats it as fatal.
+    ws.on('error', (err) => {
+      console.warn(`WebSocket error from ${ip}:`, (err as Error).message);
+      ws.terminate();
+    });
+    ws.on('close', () => {
+      const n = (connectionsPerIp.get(ip) ?? 1) - 1;
+      if (n <= 0) connectionsPerIp.delete(ip);
+      else connectionsPerIp.set(ip, n);
+    });
     const session: ClientSession = {
       socketId,
       ws,
@@ -1089,6 +1278,11 @@ async function bootstrapServer() {
     broadcastLobbyStats();
 
     ws.on('message', (raw) => {
+      // Flood guard: normal play sends a handful of messages per second at most.
+      if (!hit(`ws-msg:${socketId}`, 40, 10_000)) {
+        if (!hit(`ws-flood:${socketId}`, 1, 60_000)) ws.close(1008, 'Too many messages');
+        return;
+      }
       let event: ClientEvent;
       try {
         event = JSON.parse(raw.toString()) as ClientEvent;
@@ -1099,7 +1293,7 @@ async function bootstrapServer() {
       if (!event || typeof event.type !== 'string') return;
 
       if (event.type === 'queue:join') {
-        const profile = sanitizeProfile(event.profile, socketId);
+        const profile = sanitizeOwnProfile(session, event.profile);
         if (!profile) return;
         handleLeaveRoom(session);
         removeFromQueue(socketId);
@@ -1111,52 +1305,14 @@ async function bootstrapServer() {
           void generateSearchGroundedQuestions(profile.city, profile.interests);
         }
 
-        // Find closest-level & highest-shared-interest opposite-gender opponent from the SAME CITY
-        let bestIdx = -1;
-        let bestCost = Infinity;
-        for (let i = 0; i < waitingQueue.length; i++) {
-          const candId = waitingQueue[i];
-          if (candId === socketId) continue;
-          const candSession = clients.get(candId);
-          if (!candSession || !candSession.profile || candSession.ws.readyState !== WebSocket.OPEN) {
-            continue;
-          }
-          const cand = candSession.profile;
-          if (cand.gender === profile.gender) continue;
-          if (cand.city.normalizedKey !== profile.city.normalizedKey) continue;
-          const levelDiff = Math.abs(profile.level - cand.level);
-          const candSet = new Set(cand.interests);
-          const sharedCount = profile.interests.filter((id) => candSet.has(id)).length;
-          const cost = levelDiff * 4 - sharedCount * 2.5;
-          if (cost < bestCost) {
-            bestCost = cost;
-            bestIdx = i;
-          }
-        }
-
-        if (bestIdx !== -1) {
-          const opponentId = waitingQueue.splice(bestIdx, 1)[0];
-          const opponentSession = clients.get(opponentId);
-          if (opponentSession && opponentSession.profile) {
-            void createAndStartRoom(
-              opponentSession,
-              opponentSession.profile,
-              session,
-              profile,
-              false
-            );
-            broadcastLobbyStats();
-            return;
-          }
-        }
-
+        // Join the queue, then pair whoever can be paired (same city first; the search
+        // widens to nearby cities the longer people wait — see tryPairQueue).
         waitingQueue.push(socketId);
-        const seekingLabel = profile.gender === 'female' ? 'Erkek' : 'Kadın';
-        sendEvent(socketId, {
-          type: 'queue:waiting',
-          message: `${profile.city.name} şehrinde Sv. ${profile.level} seviyene yakın (${seekingLabel}) eşleşme aranıyor...`,
-          queueCount: waitingQueue.length,
-        });
+        queueJoinedAt.set(socketId, Date.now());
+        tryPairQueue();
+        if (waitingQueue.includes(socketId)) {
+          sendQueueStatus(socketId);
+        }
         broadcastLobbyStats();
         return;
       }
@@ -1168,7 +1324,7 @@ async function bootstrapServer() {
       }
 
       if (event.type === 'queue:practice') {
-        const profile = sanitizeProfile(event.profile, socketId);
+        const profile = sanitizeOwnProfile(session, event.profile);
         if (!profile) return;
         handleLeaveRoom(session);
         removeFromQueue(socketId);
@@ -1195,7 +1351,7 @@ async function bootstrapServer() {
       }
 
       if (event.type === 'room:create') {
-        const profile = sanitizeProfile(event.profile, socketId);
+        const profile = sanitizeOwnProfile(session, event.profile);
         if (!profile) return;
         handleLeaveRoom(session);
         removeFromQueue(socketId);
@@ -1232,7 +1388,7 @@ async function bootstrapServer() {
       }
 
       if (event.type === 'room:join') {
-        const profile = sanitizeProfile(event.profile, socketId);
+        const profile = sanitizeOwnProfile(session, event.profile);
         const code = typeof event.roomCode === 'string' ? event.roomCode.trim().toUpperCase() : '';
         if (!profile || !code) {
           sendEvent(socketId, { type: 'room:error', message: 'Geçersiz oda kodu.' });
@@ -1356,6 +1512,7 @@ async function bootstrapServer() {
 
         sendEvent(room.p1.socketId, { type: 'chat:message', message: msg });
         sendEvent(room.p2.socketId, { type: 'chat:message', message: msg });
+        storeMessage(room.p1.profile.id, room.p2.profile.id, msg);
 
         if (room.p2.isPracticeBot) {
           const bot = room.p2;
@@ -1374,6 +1531,7 @@ async function bootstrapServer() {
               sentAt: Date.now(),
             };
             sendEvent(room.p1.socketId, { type: 'chat:message', message: reply });
+            storeMessage(room.p1.profile.id, bot.profile.id, reply);
           }, 900);
         }
         return;
@@ -1382,12 +1540,76 @@ async function bootstrapServer() {
       if (event.type === 'match:leave') {
         handleLeaveRoom(session);
         broadcastLobbyStats();
+        return;
+      }
+
+      // ---- Friend chats (persist after the match) ----
+      if (event.type === 'presence:hello') {
+        if (!isValidProfileId(event.profileId)) return;
+        // Only the device holding this profile's secret key may act as it.
+        const claim = claimProfile(event.profileId, event.secret);
+        if (claim === 'invalid' || claim === 'taken') {
+          setPresence(session, null);
+          sendEvent(socketId, { type: 'presence:denied' });
+          return;
+        }
+        setPresence(session, event.profileId);
+        session.nickname =
+          typeof event.nickname === 'string' ? event.nickname.trim().slice(0, 20) || 'Oyuncu' : 'Oyuncu';
+        sendEvent(socketId, { type: 'dm:summary', items: lastMessages(event.profileId) });
+        return;
+      }
+
+      if (event.type === 'dm:history') {
+        const me = session.profileId;
+        if (!me || !isValidProfileId(event.friendId)) return;
+        rememberBotFriendship(me, event.friendId);
+        if (!areFriends(me, event.friendId)) {
+          sendEvent(socketId, { type: 'dm:history', friendId: event.friendId, messages: [] });
+          return;
+        }
+        sendEvent(socketId, {
+          type: 'dm:history',
+          friendId: event.friendId,
+          messages: getHistory(me, event.friendId),
+        });
+        return;
+      }
+
+      if (event.type === 'dm:send') {
+        const me = session.profileId;
+        const friendId = event.friendId;
+        if (!me || !isValidProfileId(friendId)) return;
+        rememberBotFriendship(me, friendId);
+        if (!areFriends(me, friendId)) {
+          sendEvent(socketId, {
+            type: 'dm:error',
+            friendId,
+            message:
+              'Bu arkadaşlık sohbet sistemi eklenmeden önce kurulmuş. Yeni bir maçta yeniden arkadaş olursanız buradan yazışabilirsiniz.',
+          });
+          return;
+        }
+        const cleanText = typeof event.text === 'string' ? event.text.trim().slice(0, 500) : '';
+        if (!cleanText) return;
+        const msg: ChatMessage = {
+          id: nextId('msg'),
+          senderId: me,
+          senderName: session.nickname ?? session.profile?.nickname ?? 'Oyuncu',
+          text: cleanText,
+          sentAt: Date.now(),
+        };
+        storeMessage(me, friendId, msg);
+        deliverDm(me, friendId, msg);
+        maybeBotReplyDm(me, friendId);
+        return;
       }
     });
 
     ws.on('close', () => {
       removeFromQueue(socketId);
       handleLeaveRoom(session);
+      setPresence(session, null);
       clients.delete(socketId);
       broadcastLobbyStats();
     });
@@ -1415,4 +1637,13 @@ async function bootstrapServer() {
 bootstrapServer().catch((err) => {
   console.error('Server failed to start:', err);
   process.exit(1);
+});
+
+// Last line of defence: an unexpected error in one match/request is logged instead of taking
+// the whole game down for every connected player.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
 });

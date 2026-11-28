@@ -1,5 +1,6 @@
-import { INTERESTS } from './types.ts';
+import { INTERESTS, QUESTION_THEMES } from './types.ts';
 import type { CityLocation, InterestId, PlayerProfile, QuestionTier, QuizQuestion } from './types.ts';
+import { CITY_LORE_QUESTIONS, FIRST_DATE_QUESTIONS } from './themedQuestions.ts';
 
 export function normalizeCityKey(raw: string): string {
   return raw
@@ -17,6 +18,10 @@ export function normalizeCityKey(raw: string): string {
     .replace(/ö/g, 'o')
     .replace(/Ç/g, 'c')
     .replace(/ç/g, 'c')
+    // Other accented Latin letters (München, Kraków, São Paulo…) → plain letters
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/ß/g, 'ss')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 }
@@ -1163,7 +1168,11 @@ function generateDynamicIntersectionQuestions(
 }
 
 export function getInterestLabel(id: InterestId): string {
-  return INTERESTS.find((i) => i.id === id)?.label ?? id;
+  return (
+    INTERESTS.find((i) => i.id === id)?.label ??
+    QUESTION_THEMES.find((t) => t.id === id)?.label ??
+    id
+  );
 }
 
 export function selectMatchQuestions(
@@ -1184,7 +1193,24 @@ export function selectMatchQuestions(
   const quickPicked: { question: QuizQuestion; ownerId: 'p1' | 'p2' | 'both' }[] = [];
   const deepPicked: { question: QuizQuestion; ownerId: 'p1' | 'p2' | 'both' }[] = [];
 
-  // 0. Seed live Google Search grounded questions (city + interests) first
+  // 0a. Themed rounds: one "İlk Buluşma" scenario in every match, plus a "Şehir Efsaneleri"
+  //     question when we have a legend for this city (Gemini may also supply one below).
+  const pickThemed = (pool: QuizQuestion[]) => {
+    const fresh = pool.filter((q) => !excludeIds.has(q.id) && !usedInThisMatch.has(q.id));
+    const candidates = fresh.length > 0 ? fresh : pool.filter((q) => !usedInThisMatch.has(q.id));
+    if (candidates.length === 0) return;
+    const chosen = withShuffledOptions(candidates[Math.floor(Math.random() * candidates.length)]);
+    usedInThisMatch.add(chosen.id);
+    (chosen.tier === 'quick' ? quickPicked : deepPicked).push({ question: chosen, ownerId: 'both' });
+  };
+  pickThemed(FIRST_DATE_QUESTIONS);
+  const cityKey = normalizeCityKey(p1.city.name);
+  const hasGroundedLore = extraGroundedQuestions.some((q) => q.interest === 'citylore');
+  if (!hasGroundedLore) {
+    pickThemed(CITY_LORE_QUESTIONS.filter((q) => q.cityKey === cityKey));
+  }
+
+  // 0b. Seed live Google Search grounded questions (city + interests)
   for (const gq of extraGroundedQuestions) {
     if (usedInThisMatch.has(gq.id) || excludeIds.has(gq.id)) continue;
     const ownerId: 'p1' | 'p2' | 'both' =
@@ -1301,6 +1327,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'female',
       city: DEFAULT_CITY,
       avatarColor: '#2EC4B6',
+      avatar: 'hero:ayisigi',
       interests: ['science', 'cinema', 'books', 'food'],
       level: 7,
       paceStyle: 'thoughtful',
@@ -1312,6 +1339,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'female',
       city: DEFAULT_CITY,
       avatarColor: '#EC4899',
+      avatar: 'hero:kivilcim',
       interests: ['cinema', 'science', 'travel', 'tech'],
       level: 8,
       paceStyle: 'fast',
@@ -1323,6 +1351,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'female',
       city: DEFAULT_CITY,
       avatarColor: '#EAB308',
+      avatar: 'hero:masalprensesi',
       interests: ['travel', 'food', 'music', 'books'],
       level: 5,
       paceStyle: 'balanced',
@@ -1334,6 +1363,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'female',
       city: DEFAULT_CITY,
       avatarColor: '#8B5CF6',
+      avatar: 'hero:guldiken',
       interests: ['music', 'cinema', 'food', 'sports'],
       level: 3,
       paceStyle: 'balanced',
@@ -1345,6 +1375,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'male',
       city: DEFAULT_CITY,
       avatarColor: '#F46036',
+      avatar: 'hero:simsek',
       interests: ['tech', 'music', 'sports', 'cinema'],
       level: 5,
       paceStyle: 'fast',
@@ -1356,6 +1387,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'male',
       city: DEFAULT_CITY,
       avatarColor: '#3B82F6',
+      avatar: 'hero:gecebekcisi',
       interests: ['science', 'books', 'tech', 'travel'],
       level: 8,
       paceStyle: 'thoughtful',
@@ -1367,6 +1399,7 @@ export function buildPracticeProfiles(): PlayerProfile[] {
       gender: 'male',
       city: DEFAULT_CITY,
       avatarColor: '#2EC4B6',
+      avatar: 'hero:sakaci',
       interests: ['sports', 'tech', 'food', 'travel'],
       level: 3,
       paceStyle: 'balanced',

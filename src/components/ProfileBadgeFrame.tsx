@@ -1,6 +1,7 @@
 import React from 'react';
 import { Award, Compass, Crown, Flame, HeartHandshake, Radio, Trophy, Zap } from 'lucide-react';
 import type { PlayerStats } from '../shared/types';
+import { PlayerAvatar } from './PlayerAvatar';
 
 export type AuraTierId = 'starter' | 'copper' | 'teal' | 'gold' | 'prismatic';
 
@@ -198,6 +199,7 @@ const BadgeIcon: React.FC<{ icon: ProfileBadgeItem['icon']; className?: string }
 interface ProfileAvatarWithAuraProps {
   nickname: string;
   avatarColor: string;
+  avatar?: string; // hero/villain character ("hero:<id>"); initial letter when absent
   stats?: PlayerStats | null;
   size?: 'sm' | 'md' | 'lg';
 }
@@ -205,6 +207,7 @@ interface ProfileAvatarWithAuraProps {
 export const ProfileAvatarWithAura: React.FC<ProfileAvatarWithAuraProps> = ({
   nickname,
   avatarColor,
+  avatar,
   stats,
   size = 'md',
 }) => {
@@ -233,7 +236,13 @@ export const ProfileAvatarWithAura: React.FC<ProfileAvatarWithAuraProps> = ({
         style={{ backgroundColor: avatarColor }}
         title={`${aura.label} — ${aura.subtitle}`}
       >
-        {nickname.charAt(0).toUpperCase()}
+        <PlayerAvatar
+          avatar={avatar}
+          nickname={nickname}
+          color={avatarColor}
+          className="w-full h-full rounded-[inherit]"
+          textClassName=""
+        />
       </div>
       {aura.id !== 'starter' && (
         <span

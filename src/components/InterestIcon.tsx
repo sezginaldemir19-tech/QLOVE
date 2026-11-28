@@ -2,6 +2,8 @@ import React from 'react';
 import {
   Atom,
   BookOpen,
+  Castle,
+  HeartHandshake,
   Coffee,
   Compass,
   Dumbbell,
@@ -37,5 +39,9 @@ export const InterestIcon: React.FC<InterestIconProps> = ({
       return <BookOpen className={`shrink-0 ${className}`} aria-hidden="true" />;
     case 'sports':
       return <Dumbbell className={`shrink-0 ${className}`} aria-hidden="true" />;
+    case 'firstdate':
+      return <HeartHandshake className={`shrink-0 ${className}`} aria-hidden="true" />;
+    case 'citylore':
+      return <Castle className={`shrink-0 ${className}`} aria-hidden="true" />;
   }
 };

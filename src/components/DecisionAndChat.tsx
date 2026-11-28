@@ -1,15 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getInterestLabel } from '../shared/questionBank';
 import type { ChatMessage, MatchSummaryPayload, PlayerProfile } from '../shared/types';
 import { CityMeetupMap } from './CityMapPicker';
-import { GenderIcon } from './GenderIcon';
-import { HarmonyChart } from './HarmonyChart';
-import { InterestIcon } from './InterestIcon';
-import {
-  computeProfileAura,
-  ProfileAvatarWithAura,
-  ProfileBadgesStrip,
-} from './ProfileBadgeFrame';
+import { harmonyTier, MatchResultHero } from './MatchResultHero';
 
 interface DecisionAndChatProps {
   profile: PlayerProfile;
@@ -50,119 +42,20 @@ export const DecisionAndChat: React.FC<DecisionAndChatProps> = ({
     setChatInput('');
   };
 
-  const matchAura = computeProfileAura({
-    matchCount: Math.max(1, profile.stats?.matchCount ?? 1),
-    bestHarmony: summary.harmonyScore,
-    avgHarmony: summary.harmonyScore,
-    friendCount: mode === 'FRIENDS' ? 1 : 0,
-  });
-
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* Summary Header Card */}
-      <section
-        className={`qlove-aura-frame ${matchAura.frameClass} ${matchAura.glowClass} bg-[#181B22] rounded-2xl p-6 sm:p-7`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/8">
-          <div className="flex items-center gap-4">
-            <ProfileAvatarWithAura
-              nickname={opponent.nickname}
-              avatarColor={opponent.avatarColor}
-              stats={opponent.stats}
-              size="lg"
-            />
-            <div>
-              <div className="text-xs font-medium text-[#2EC4B6]">
-                Yarışma Tamamlandı · {matchAura.label}
-              </div>
-              <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-[#F4F1EA] flex flex-wrap items-center gap-2">
-                <GenderIcon gender={opponent.gender} className="w-5 h-5" />
-                <span>{opponent.nickname} ile %{summary.harmonyScore} Uyum</span>
-              </h1>
-              <div className="mt-1">
-                <ProfileBadgesStrip stats={opponent.stats} compact />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-5 font-mono-tabular">
-            <div className="text-right">
-              <div className="text-xs text-slate-400 inline-flex items-center justify-end gap-1">
-                <GenderIcon gender={profile.gender} className="w-3 h-3" />
-                <span>{profile.nickname}</span>
-              </div>
-              <div className="text-lg font-bold text-[#F46036]">{summary.yourScore} p</div>
-            </div>
-            <span className="text-slate-600" aria-hidden="true">/</span>
-            <div className="text-left">
-              <div className="text-xs text-slate-400 inline-flex items-center gap-1">
-                <GenderIcon gender={opponent.gender} className="w-3 h-3" />
-                <span>{opponent.nickname}</span>
-              </div>
-              <div className="text-lg font-bold text-[#2EC4B6]">{summary.opponentScore} p</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Discovered traits from disguised quiz questions */}
-        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div>
-            <h2 className="text-xs font-semibold text-slate-400 mb-2.5">
-              Cevaplarından Yakalanan Özellikler
-            </h2>
-            <ul className="space-y-2 text-sm text-slate-200">
-              {summary.discoveredTraits.length > 0 ? (
-                summary.discoveredTraits.map((trait, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <span className="text-[#2EC4B6] font-bold" aria-hidden="true">·</span>
-                    <span>{trait}</span>
-                  </li>
-                ))
-              ) : (
-                <li className="text-slate-400">Hızlı kararlar ve meraklı bir profil.</li>
-              )}
-            </ul>
-          </div>
-
-          <div>
-            <h2 className="text-xs font-semibold text-slate-400 mb-2.5">
-              İlgi Alanı Kesişimi
-            </h2>
-            {summary.sharedInterests.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-3 text-sm text-slate-200">
-                {summary.sharedInterests.map((id) => (
-                  <span key={id} className="inline-flex items-center gap-1.5">
-                    <InterestIcon interest={id} className="w-4 h-4 text-[#F46036]" />
-                    <span>{getInterestLabel(id)}</span>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-slate-200">
-                {opponent.nickname} özellikle{' '}
-                {opponent.interests
-                  .slice(0, 2)
-                  .map((id) => getInterestLabel(id))
-                  .join(' ve ')}{' '}
-                ile ilgileniyor.
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-5">
-          <HarmonyChart
-            initialHarmony={summary.initialHarmony ?? 50}
-            history={summary.harmonyHistory ?? []}
-          />
-        </div>
-      </section>
+    <div
+      className={`max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 ${
+        mode === 'DECISION' ? 'pb-32 sm:pb-8' : ''
+      }`}
+    >
+      {/* Fun result card shaped by the harmony score */}
+      <MatchResultHero profile={profile} opponent={opponent} summary={summary} />
 
       {/* Mutual Opt-in Decision */}
       {(mode === 'DECISION' || mode === 'DECISION_WAITING') && (
         <section className="bg-[#181B22] border border-white/8 rounded-2xl p-6 text-center space-y-4">
           <h2 className="font-display text-xl font-bold text-[#F4F1EA]">
-            Kafa yapınız uydu mu? Arkadaş olmak ister misin?
+            {harmonyTier(summary.harmonyScore).decisionTitle}
           </h2>
           <p className="text-sm text-slate-400 max-w-lg mx-auto">
             Yalnızca ikiniz de onay verirseniz arkadaşlık kurulur ve sohbet açılır. Tek taraflı istekler karşıya gösterilmez.
@@ -173,22 +66,45 @@ export const DecisionAndChat: React.FC<DecisionAndChatProps> = ({
               Seçimin iletildi. {opponent.nickname}’in kararı bekleniyor...
             </div>
           ) : (
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => onDecide(true)}
-                className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-[#2EC4B6] hover:bg-[#26b0a3] text-[#0F1115] font-display font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Arkadaş Olmak İstiyorum
-              </button>
-              <button
-                type="button"
-                onClick={() => onDecide(false)}
-                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#0F1115] border border-white/12 hover:border-white/25 text-slate-300 font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Teşekkürler, Geç
-              </button>
-            </div>
+            <>
+              {/* Desktop: buttons in the card */}
+              <div className="hidden sm:flex flex-row items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => onDecide(true)}
+                  className="px-7 py-3.5 rounded-xl bg-[#2EC4B6] hover:bg-[#26b0a3] text-[#0F1115] font-display font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Arkadaş Olmak İstiyorum
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDecide(false)}
+                  className="px-6 py-3.5 rounded-xl bg-[#0F1115] border border-white/12 hover:border-white/25 text-slate-300 font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Teşekkürler, Geç
+                </button>
+              </div>
+
+              {/* Phones: the decision stays pinned at the bottom while reading the result */}
+              <div className="sm:hidden fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0F1115]/95 backdrop-blur px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onDecide(false)}
+                    className="px-4 py-3.5 rounded-xl bg-[#181B22] border border-white/12 text-slate-300 font-medium text-sm cursor-pointer whitespace-nowrap"
+                  >
+                    Geç
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDecide(true)}
+                    className="flex-1 py-3.5 rounded-xl bg-[#2EC4B6] text-[#0F1115] font-display font-bold text-base cursor-pointer whitespace-nowrap"
+                  >
+                    Arkadaş Olmak İstiyorum
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </section>
       )}

@@ -10,7 +10,8 @@ import type {
   SearchSource,
 } from '../src/shared/types.ts';
 
-const VALID_INTERESTS = new Set<InterestId>(INTERESTS.map((i) => i.id));
+// Profile interests plus the "Şehir Efsaneleri" theme Gemini writes one question for.
+const VALID_INTERESTS = new Set<InterestId>([...INTERESTS.map((i) => i.id), 'citylore']);
 const VALID_VIBES = new Set<QuizOption['vibeDimension']>([
   'analytical',
   'creative',
@@ -19,7 +20,7 @@ const VALID_VIBES = new Set<QuizOption['vibeDimension']>([
 ]);
 
 let cachedClient: GoogleGenAI | null = null;
-function getGenAIClient(): GoogleGenAI | null {
+export function getGenAIClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   if (!cachedClient) {
@@ -52,6 +53,10 @@ const inflightByCity = new Map<string, Promise<GroundedQuestionsResult>>();
 
 const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
 const QUOTA_COOLDOWN_MS = 1000 * 60 * 10; // 10 minutes cooldown after 429
+// Google Search grounding has its own (often smaller) quota. When it runs out we
+// keep generating with plain Gemini instead of falling straight to the local bank.
+let groundingCooldownUntil = 0;
+// Set only when plain (non-search) generation is also out of quota.
 let quotaCooldownUntil = 0;
 
 function isQuotaExceededError(err: unknown): boolean {
@@ -177,7 +182,9 @@ function sanitizeGroundedQuestion(
   const revealNote =
     typeof obj.revealNote === 'string' && obj.revealNote.trim().length > 5
       ? obj.revealNote.trim().slice(0, 220)
-      : 'Google Arama verileriyle doğrulanan güncel bir bilgi.';
+      : sources.length > 0
+        ? 'Google Arama verileriyle doğrulanan güncel bir bilgi.'
+        : 'Gemini tarafından bu maç için hazırlanan bir bilgi.';
 
   const id = `gs-${Date.now().toString(36).slice(-5)}-${index}-${Math.random()
     .toString(36)
@@ -242,17 +249,28 @@ export async function generateSearchGroundedQuestions(
     const interestList = interests.slice(0, 4);
     const interestLabels = interestList.map((id) => `${id} (${getInterestLabelTr(id)})`).join(', ');
 
-    const userPrompt = `Sen "QLove" adlı iki kişilik şehir tabanlı tanışma ve sohbet oyunu için soru yazarısın.
+    const buildPrompt = (useSearch: boolean) => `Sen "QLove" adlı iki kişilik şehir tabanlı tanışma ve sohbet oyunu için soru yazarısın.
 Şehir: ${city.name}
 Oyuncu ilgi alanları: ${interestLabels}
 
-Google Arama'yı (googleSearch) kullanarak güncel, gerçek ama ASLA sıkıcı ders kitabı veya resmi mülakat havasında olmayan, tamamen hayatın içinden, samimi ve gülümseten 4 adet Türkçe soru üret.
+${
+  useSearch
+    ? "Google Arama'yı (googleSearch) kullanarak güncel, gerçek"
+    : 'Kesin olarak bildiğin, zamanla değişmeyen gerçek bilgilere dayanan'
+} ama ASLA sıkıcı ders kitabı veya resmi mülakat havasında olmayan, tamamen hayatın içinden, samimi ve gülümseten 4 adet Türkçe soru üret.
 Kurallar:
-1. En az 1 soru ${city.name} şehrinin güncel yaşamı, popüler mekanları, sokak kültürü, konser/festival gündemi veya şehirle ilgili eğlenceli bir gerçek üzerine olsun.
+1. En az 1 soru ${city.name} şehrinin ${
+  useSearch ? 'güncel yaşamı, popüler mekanları, sokak kültürü, konser/festival gündemi' : 'köklü mekanları, sokak kültürü, yerel lezzetleri, tarihi'
+} veya şehirle ilgili eğlenceli bir gerçek üzerine olsun.
 2. Diğer sorular seçilen ilgi alanlarından (${interestLabels}) iki insanın birbirinin huyunu, günlük alışkanlıklarını, mizahını ve zevklerini sıcak şekilde keşfedeceği sorular olsun (örneğin kafede, trafikte, hafta sonu planında, arkadaş ortamında veya güncel popüler kültürde yaşanan gerçekçi anlar).
 3. "trait" alanları soğuk klinik etiketler olmasın ("Analitik gözlemci" YERİNE "Küçük detayları anında yakalayan", "Gece acıkınca mutfağı karıştıran", "Sohbette buzları hızlıca eriten" gibi samimi ifadeler kullan).
+3b. Tam olarak 1 soru "Şehir Efsaneleri" olsun: "interest": "citylore", "mode": "trivia", "tier": "deep"; ${city.name} hakkında halk arasında anlatılan gerçek bir efsane, rivayet veya şehrin simgesi üzerine olsun. Uydurma efsane YAZMA; emin değilsen şehrin çok bilinen bir simgesini sor.
 4. Tam olarak 1 soru "tier": "quick" (kısa, net 10 saniyelik soru), 3 soru "tier": "deep" (20 saniyelik soru) olsun.
-5. "mode" değeri "trivia" (günlük hayattan şaşırtıcı bilgi, correctOptionId zorunlu "a"|"b"|"c"|"d") veya "taste" / "scenario" (samimi zevk/senaryo sorusu, correctOptionId olmadan) olabilir. En az 2 soru "trivia" olsun ve Google Arama ile doğrulanmış güncel gerçeklere dayansın.
+5. "mode" değeri "trivia" (günlük hayattan şaşırtıcı bilgi, correctOptionId zorunlu "a"|"b"|"c"|"d") veya "taste" / "scenario" (samimi zevk/senaryo sorusu, correctOptionId olmadan) olabilir. En az 2 soru "trivia" olsun ve ${
+  useSearch
+    ? 'Google Arama ile doğrulanmış güncel gerçeklere dayansın.'
+    : 'emin olmadığın, tarihi geçebilecek veya tartışmalı bilgiler İÇERMESİN (yanlış bilgi vermektense sorudan vazgeç).'
+}
 6. Çıktıyı SADECE geçerli bir JSON dizisi olarak ver. Her eleman şu yapıda olsun:
 [
   {
@@ -271,14 +289,16 @@ Kurallar:
   }
 ]`;
 
+    // 'quota' => this mode is out of quota; otherwise a final result.
+    const generate = async (useSearch: boolean): Promise<GroundedQuestionsResult | 'quota'> => {
     const maxAttempts = 2;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const response = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
-          contents: userPrompt,
+          contents: buildPrompt(useSearch),
           config: {
-            tools: [{ googleSearch: {} }],
+            ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         });
@@ -317,15 +337,7 @@ Kurallar:
         return { questions: parsed, error: null };
       } catch (err) {
         if (isQuotaExceededError(err)) {
-          quotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
-          console.warn(
-            'Gemini Google Search grounding kota sınırına ulaştı; 10 dakika boyunca yerel soru havuzu kullanılacak.'
-          );
-          return {
-            questions: [],
-            error: 'Gemini API kotası geçici olarak doldu; güncel soru havuzu kullanılıyor.',
-            quotaExceeded: true,
-          };
+          return 'quota';
         }
 
         if (attempt < maxAttempts && isTransientError(err)) {
@@ -333,13 +345,34 @@ Kurallar:
           continue;
         }
 
-        const msg = err instanceof Error ? err.message : 'Google Arama soru üretimi başarısız oldu.';
-        console.warn('Gemini Google Search grounding uyarısı:', msg);
+        const msg = err instanceof Error ? err.message : 'Gemini soru üretimi başarısız oldu.';
+        console.warn(`Gemini soru üretimi uyarısı (arama=${useSearch}):`, msg);
         return { questions: [], error: msg };
       }
     }
 
-    return { questions: [], error: 'Google Arama soru üretimi tamamlanamadı.' };
+    return { questions: [], error: 'Gemini soru üretimi tamamlanamadı.' };
+    };
+
+    if (Date.now() >= groundingCooldownUntil) {
+      const grounded = await generate(true);
+      if (grounded !== 'quota') return grounded;
+      groundingCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+      console.warn(
+        'Gemini Google Arama kotası doldu; 10 dakika boyunca sorular aramasız Gemini ile üretilecek.'
+      );
+    }
+
+    const plain = await generate(false);
+    if (plain !== 'quota') return plain;
+
+    quotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
+    console.warn('Gemini API kotası doldu; 10 dakika boyunca yerel soru havuzu kullanılacak.');
+    return {
+      questions: [],
+      error: 'Gemini API kotası geçici olarak doldu; yerel soru havuzu kullanılıyor.',
+      quotaExceeded: true,
+    };
   })().finally(() => {
     inflightByCity.delete(city.normalizedKey);
   });

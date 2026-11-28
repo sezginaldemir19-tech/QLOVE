@@ -6,7 +6,10 @@ export type InterestId =
   | 'travel'
   | 'food'
   | 'books'
-  | 'sports';
+  | 'sports'
+  // Special question themes: not selectable as profile interests, mixed into every match.
+  | 'firstdate'
+  | 'citylore';
 
 export interface InterestMeta {
   id: InterestId;
@@ -23,6 +26,12 @@ export const INTERESTS: InterestMeta[] = [
   { id: 'food', label: 'Kahve & Gastronomi', tagline: 'Tatlar, demleme ritüelleri, mutfak' },
   { id: 'books', label: 'Edebiyat & Felsefe', tagline: 'Fikirler, romanlar, derin sohbet' },
   { id: 'sports', label: 'Spor & Hareket', tagline: 'Takım ruhu, tempo, açık hava' },
+];
+
+// Themed question packs shown in matches (not part of the profile interest picker).
+export const QUESTION_THEMES: InterestMeta[] = [
+  { id: 'firstdate', label: 'İlk Buluşma', tagline: 'O ilk kahvenin heyecanı' },
+  { id: 'citylore', label: 'Şehir Efsaneleri', tagline: 'Şehrinin anlatılan hikâyeleri' },
 ];
 
 export type Gender = 'female' | 'male';
@@ -52,7 +61,8 @@ export interface PlayerProfile {
   nickname: string;
   gender: Gender;
   city: CityLocation;
-  avatarColor: string;
+  avatarColor: string; // also the avatar's background color
+  avatar?: string; // "style:seed" illustrated avatar (see shared/avatar.ts); initial letter if absent
   interests: InterestId[];
   level: number; // 1 to 10
   paceStyle: 'fast' | 'balanced' | 'thoughtful';
@@ -191,6 +201,7 @@ export interface MatchHistoryEntry {
   opponentNickname: string;
   opponentGender: Gender;
   opponentAvatarColor: string;
+  opponentAvatar?: string; // device-local; not stored in Firestore
   opponentLevel: number;
   cityName: string;
   yourScore: number;
@@ -228,7 +239,21 @@ export interface PublicQuestionPayload {
 
 export type ServerEvent =
   | { type: 'lobby:stats'; onlineCount: number; queueCount: number }
-  | { type: 'queue:waiting'; message: string; queueCount: number }
+  | {
+      type: 'queue:waiting';
+      message: string;
+      queueCount: number;
+      radiusKm?: number; // 0 = same city only
+      waitedSec?: number;
+      suggestPractice?: boolean;
+    }
+  // Direct messages between friends (persist after the match ends)
+  | { type: 'dm:summary'; items: { friendId: string; lastMessage: ChatMessage | null }[] }
+  | { type: 'dm:history'; friendId: string; messages: ChatMessage[] }
+  | { type: 'dm:message'; friendId: string; message: ChatMessage }
+  | { type: 'dm:error'; friendId: string; message: string }
+  // This device couldn't prove it owns the profile id (another device claimed it first)
+  | { type: 'presence:denied' }
   | { type: 'room:created'; roomCode: string }
   | { type: 'room:error'; message: string }
   | {
@@ -265,4 +290,9 @@ export type ClientEvent =
   | { type: 'round:answer'; roomId: string; roundIndex: number; optionId: string }
   | { type: 'match:decide'; roomId: string; accept: boolean }
   | { type: 'chat:send'; roomId: string; text: string }
-  | { type: 'match:leave'; roomId: string };
+  | { type: 'match:leave'; roomId: string }
+  // Identify this connection for friend chats (sent on connect / profile change)
+  // secret: this device's private key (64 hex chars) proving it owns profileId
+  | { type: 'presence:hello'; profileId: string; nickname: string; secret: string }
+  | { type: 'dm:history'; friendId: string }
+  | { type: 'dm:send'; friendId: string; text: string };

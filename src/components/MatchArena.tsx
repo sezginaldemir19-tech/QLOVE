@@ -12,6 +12,7 @@ import { GenderIcon } from './GenderIcon';
 import { InterestIcon } from './InterestIcon';
 import { ProfileAvatarWithAura, ProfileBadgesStrip } from './ProfileBadgeFrame';
 import { getInterestVisual, HERO_IMAGE_PATH, VisualFrame } from './VisualFrame';
+import { CityBackdrop, pickCityImage, useCityVibe } from './CityHero';
 
 interface MatchArenaProps {
   profile: PlayerProfile;
@@ -56,19 +57,8 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
   onAnswer,
   onLeave,
 }) => {
-  const [secondsLeft, setSecondsLeft] = useState(durationSec);
   const shouldReduceMotion = useReducedMotion();
-
-  useEffect(() => {
-    if (phase !== 'QUESTION') return;
-    setSecondsLeft(durationSec);
-    const started = Date.now();
-    const id = setInterval(() => {
-      const elapsed = (Date.now() - started) / 1000;
-      setSecondsLeft(Math.max(0, durationSec - elapsed));
-    }, 100);
-    return () => clearInterval(id);
-  }, [phase, roundIndex, durationSec]);
+  void durationSec; // server-side safety limit only; nothing is counted down on screen
 
   // Keyboard shortcuts 1-4 during QUESTION
   useEffect(() => {
@@ -83,7 +73,8 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [phase, question, selectedOptionId, onAnswer]);
 
-  const timeRatio = durationSec > 0 ? Math.max(0, Math.min(1, secondsLeft / durationSec)) : 0;
+  const cityVibe = useCityVibe(profile.city.name);
+
 
   const panelVariants = {
     initial: shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 12 },
@@ -92,15 +83,18 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <>
+    <CityBackdrop imageUrl={pickCityImage(cityVibe, 2)?.url ?? null} />
+    <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
       {/* Match Scoreboard Header */}
-      <div className="bg-[#181B22] border border-white/8 rounded-2xl p-4 sm:p-5">
+      <div className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl p-4 sm:p-5">
         <div className="grid grid-cols-3 items-center gap-4">
           {/* You */}
           <div className="flex items-center gap-3">
             <ProfileAvatarWithAura
               nickname={profile.nickname}
               avatarColor={profile.avatarColor}
+              avatar={profile.avatar}
               stats={profile.stats}
               size="md"
             />
@@ -163,28 +157,28 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
             <ProfileAvatarWithAura
               nickname={opponent.nickname}
               avatarColor={opponent.avatarColor}
+              avatar={opponent.avatar}
               stats={opponent.stats}
               size="md"
             />
           </div>
         </div>
 
-        {/* Countdown progress strip during question */}
-        {phase === 'QUESTION' && (
-          <div className="mt-4 flex items-center gap-3">
-            <div className="flex-1 h-1.5 bg-[#0F1115] rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-[width] duration-100 ${
-                  secondsLeft < 4 ? 'bg-rose-500' : 'bg-[#F46036]'
-                }`}
-                style={{ width: `${timeRatio * 100}%` }}
-              />
-            </div>
-            <span className="font-mono-tabular text-xs font-bold text-slate-300 w-7 text-right">
-              {Math.ceil(secondsLeft)}s
-            </span>
-          </div>
-        )}
+        {/* Match progress (no countdown: the next question comes as soon as both answer) */}
+        <div className="mt-4 flex gap-1" aria-label={`Soru ${Math.min(roundIndex + 1, totalRounds)} / ${totalRounds}`}>
+          {Array.from({ length: totalRounds }, (_, i) => (
+            <div
+              key={i}
+              className={`h-1 flex-1 rounded-full transition-colors duration-300 ${
+                i < roundIndex || (i === roundIndex && phase === 'REVEAL')
+                  ? 'bg-[#F46036]'
+                  : i === roundIndex
+                    ? 'bg-[#F46036]/50'
+                    : 'bg-white/10'
+              }`}
+            />
+          ))}
+        </div>
       </div>
 
       {/* Animated Phase & Round Transitions */}
@@ -198,15 +192,22 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
             animate="animate"
             exit="exit"
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className="bg-[#181B22] border border-white/8 rounded-2xl overflow-hidden text-center"
+            className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl overflow-hidden text-center"
           >
-            <div className="relative h-36 sm:h-44 w-full">
-              <VisualFrame
-                src={HERO_IMAGE_PATH}
-                alt="Karşılaşma başlangıcı"
-                className="w-full h-full"
+            <div className="relative h-48 sm:h-60 w-full overflow-hidden">
+              <img
+                src={pickCityImage(cityVibe, 1)?.url ?? HERO_IMAGE_PATH}
+                alt={`${profile.city.name} manzarası`}
+                referrerPolicy="no-referrer"
+                className="qlove-kenburns absolute inset-0 w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#181B22] via-[#181B22]/40 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-[#181B22] to-transparent" />
+              {cityVibe && (pickCityImage(cityVibe, 1)?.line ?? cityVibe.tagline) && (
+                // The line written for this intro photo, so the words match the picture
+                <p className="qlove-fade-up absolute bottom-3 inset-x-6 text-sm italic text-slate-100/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
+                  “{pickCityImage(cityVibe, 1)?.line ?? cityVibe.tagline}”
+                </p>
+              )}
             </div>
             <div className="p-7 pt-2 space-y-3">
               <div className="text-xs font-medium text-[#2EC4B6] inline-flex flex-wrap items-center justify-center gap-1.5">
@@ -232,8 +233,8 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
               </h2>
               <p className="text-sm text-slate-300 max-w-md mx-auto">
                 {sharedInterests.length > 0
-                  ? `Ortak ilgi alanlarınız: ${sharedInterests.map((i) => getInterestLabel(i)).join(', ')}. İlk 3 soru hızlı (10 sn), kalan 7 soru derin (20 sn)!`
-                  : `Farklı ilgi alanlarınızdan gelen 10 soruyla birbirinizi tanımaya hazır olun. İlk 3 soru 10 sn, kalan 7 soru 20 sn!`}
+                  ? `Ortak ilgi alanlarınız: ${sharedInterests.map((i) => getInterestLabel(i)).join(', ')}. 10 soru, süre yok; ikiniz de seçince sıradakine geçilir.`
+                  : `Farklı ilgi alanlarınızdan gelen 10 soruyla birbirinizi tanıyın. Süre yok; ikiniz de seçince sıradakine geçilir.`}
               </p>
             </div>
           </motion.section>
@@ -248,7 +249,7 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
             animate="animate"
             exit="exit"
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className="bg-[#181B22] border border-white/8 rounded-2xl overflow-hidden"
+            className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl overflow-hidden"
           >
             <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
               {/* Visual Domain Panel */}
@@ -260,7 +261,7 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
                 />
                 <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-[#181B22]/90 via-[#181B22]/25 to-transparent" />
                 <div className="absolute bottom-3 left-4 right-4 text-xs font-medium text-slate-200">
-                  <span>{question.tier === 'quick' ? 'Hızlı Tur · 10 sn' : 'Derin Tur · 20 sn'}</span>
+                  <span>{question.tier === 'quick' ? 'Hızlı Tur' : 'Derin Tur'}</span>
                 </div>
               </div>
 
@@ -353,6 +354,17 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
                     );
                   })}
                 </div>
+
+                {/* After you pick: the next question comes as soon as the opponent picks too */}
+                {selectedOptionId && !opponentLocked && (
+                  <p className="text-xs text-slate-400 inline-flex items-center gap-2">
+                    <span className="relative flex h-2 w-2" aria-hidden="true">
+                      <span className="absolute inset-0 rounded-full bg-[#2EC4B6] opacity-70 motion-safe:animate-ping" />
+                      <span className="relative h-2 w-2 rounded-full bg-[#2EC4B6]" />
+                    </span>
+                    <span>{opponent.nickname} seçiyor…</span>
+                  </p>
+                )}
               </div>
             </div>
           </motion.section>
@@ -367,7 +379,7 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
             animate="animate"
             exit="exit"
             transition={{ duration: 0.22, ease: EASE_OUT }}
-            className="bg-[#181B22] border border-white/8 rounded-2xl p-6 sm:p-7 space-y-5"
+            className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl p-6 sm:p-7 space-y-5"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span className="inline-flex items-center gap-1.5">
@@ -502,5 +514,6 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
         </button>
       </div>
     </div>
+    </>
   );
 };

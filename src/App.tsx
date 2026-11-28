@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Heart, LogIn, LogOut } from 'lucide-react';
-import { MapsProvider } from './components/CityMapPicker';
 import { DecisionAndChat } from './components/DecisionAndChat';
 import { LobbyView, type SavedFriend } from './components/LobbyView';
 import { MatchArena } from './components/MatchArena';
 import { ProfileSetup } from './components/ProfileSetup';
+import { FriendChatPanel } from './components/FriendChatPanel';
 import {
   ensureUserProfileDoc,
   fetchUserProfileDoc,
@@ -30,6 +30,7 @@ import type {
   ServerEvent,
 } from './shared/types';
 import { uiSound } from './utils/sound';
+import { getDeviceSecret } from './utils/deviceKey';
 
 type ScreenView = 'SETUP' | 'LOBBY' | 'MATCH' | 'POST_MATCH';
 
@@ -37,6 +38,7 @@ const PROFILE_STORAGE_KEY = 'frekans_profile_v1';
 const FRIENDS_STORAGE_KEY = 'frekans_friends_v1';
 const MATCH_HISTORY_STORAGE_KEY = 'qlove_match_history_v1';
 const SEEN_QUESTIONS_KEY = 'frekans_seen_questions_v1';
+const DM_READ_STORAGE_KEY = 'qlove_dm_read_v1';
 
 export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
@@ -90,7 +92,6 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [screen, setScreen] = useState<ScreenView>(() => (profile ? 'LOBBY' : 'SETUP'));
-  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [muted, setMuted] = useState(false);
   const [connected, setConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
@@ -99,6 +100,39 @@ export default function App() {
   // Lobby state
   const [isSearching, setIsSearching] = useState(false);
   const [waitingMessage, setWaitingMessage] = useState<string | null>(null);
+
+  // Friend chats (kept on the server; last-read times kept per device)
+  const [dmThreads, setDmThreads] = useState<Record<string, ChatMessage[]>>({});
+  const [dmLast, setDmLast] = useState<Record<string, ChatMessage | null>>({});
+  const [dmErrors, setDmErrors] = useState<Record<string, string>>({});
+  const [openChatFriendId, setOpenChatFriendId] = useState<string | null>(null);
+  const openChatRef = useRef<string | null>(null);
+  openChatRef.current = openChatFriendId;
+  const [dmReadAt, setDmReadAt] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(DM_READ_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const markChatRead = useCallback((friendId: string, at: number = Date.now()) => {
+    setDmReadAt((prev) => {
+      if ((prev[friendId] ?? 0) >= at) return prev;
+      const next = { ...prev, [friendId]: at };
+      try {
+        localStorage.setItem(DM_READ_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  const [queueInfo, setQueueInfo] = useState<{
+    startedAt: number;
+    radiusKm: number;
+    suggestPractice: boolean;
+  } | null>(null);
   const [createdRoomCode, setCreatedRoomCode] = useState<string | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() => {
@@ -188,6 +222,7 @@ export default function App() {
         opponentNickname: finalOpponent.nickname,
         opponentGender: finalOpponent.gender,
         opponentAvatarColor: finalOpponent.avatarColor,
+        opponentAvatar: finalOpponent.avatar,
         opponentLevel: finalOpponent.level,
         cityName: finalOpponent.city?.name ?? ctx.profile?.city.name ?? 'İstanbul',
         yourScore: finalSummary.yourScore,
@@ -224,6 +259,18 @@ export default function App() {
   const sendEvent = useCallback((event: ClientEvent) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
+      // Prove ownership of the profile id right before using it (messages arrive in order),
+      // so the server never has to trust an id on its own.
+      if ('profile' in event && event.profile) {
+        ws.send(
+          JSON.stringify({
+            type: 'presence:hello',
+            profileId: event.profile.id,
+            nickname: event.profile.nickname,
+            secret: getDeviceSecret(),
+          } satisfies ClientEvent)
+        );
+      }
       ws.send(JSON.stringify(event));
     }
   }, []);
@@ -239,6 +286,11 @@ export default function App() {
       setIsSearching(true);
       setWaitingMessage(ev.message);
       setQueueCount(ev.queueCount);
+      setQueueInfo((prev) => ({
+        startedAt: prev?.startedAt ?? Date.now() - (ev.waitedSec ?? 0) * 1000,
+        radiusKm: ev.radiusKm ?? 0,
+        suggestPractice: Boolean(ev.suggestPractice),
+      }));
       return;
     }
 
@@ -350,6 +402,7 @@ export default function App() {
         gender: ev.opponent.gender,
         cityName: ev.opponent.city?.name,
         avatarColor: ev.opponent.avatarColor,
+        avatar: ev.opponent.avatar,
         level: ev.opponent.level,
         harmonyScore: ev.summary.harmonyScore,
         sharedInterests: ev.summary.sharedInterests,
@@ -401,7 +454,44 @@ export default function App() {
       setClosedReason('Karşı oyuncu eşleşmeden ayrıldı.');
       setPostMode('CLOSED');
       setScreen('POST_MATCH');
+      return;
     }
+
+    // ---- Friend chats ----
+    if (ev.type === 'dm:summary') {
+      const next: Record<string, ChatMessage | null> = {};
+      for (const item of ev.items) next[item.friendId] = item.lastMessage;
+      setDmLast(next);
+      return;
+    }
+
+    if (ev.type === 'dm:history') {
+      setDmThreads((prev) => ({ ...prev, [ev.friendId]: ev.messages }));
+      const last = ev.messages[ev.messages.length - 1] ?? null;
+      setDmLast((prev) => ({ ...prev, [ev.friendId]: last }));
+      return;
+    }
+
+    if (ev.type === 'dm:message') {
+      setDmThreads((prev) => {
+        const list = prev[ev.friendId];
+        if (!list) return prev; // thread not loaded yet; history fetch will include it
+        if (list.some((m) => m.id === ev.message.id)) return prev;
+        return { ...prev, [ev.friendId]: [...list, ev.message] };
+      });
+      setDmLast((prev) => ({ ...prev, [ev.friendId]: ev.message }));
+      if (openChatRef.current === ev.friendId) {
+        markChatRead(ev.friendId, ev.message.sentAt);
+      } else if (ev.message.senderId === ev.friendId) {
+        uiSound.playTap();
+      }
+      return;
+    }
+
+    if (ev.type === 'dm:error') {
+      setDmErrors((prev) => ({ ...prev, [ev.friendId]: ev.message }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordCompletedMatch]);
 
   useEffect(() => {
@@ -442,13 +532,6 @@ export default function App() {
       wsRef.current?.close();
     };
   }, [handleServerEvent]);
-
-  // Listen for Google Maps Platform quota/auth events
-  useEffect(() => {
-    const onQuota = () => setMapsQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', onQuota);
-    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
-  }, []);
 
   const lastGroundedWarmKeyRef = useRef<string | null>(null);
 
@@ -536,7 +619,11 @@ export default function App() {
     const unsubMatches = subscribeUserMatches(authUser.uid, (remoteMatches) => {
       setMatchHistory((prev) => {
         const byRoom = new Map<string, MatchHistoryEntry>();
-        for (const m of remoteMatches) byRoom.set(m.roomId, m);
+        // Avatars live only on this device (Firestore rules don't allow the field), so keep ours.
+        const localByRoom = new Map(prev.map((m) => [m.roomId, m]));
+        for (const m of remoteMatches) {
+          byRoom.set(m.roomId, { ...m, opponentAvatar: m.opponentAvatar ?? localByRoom.get(m.roomId)?.opponentAvatar });
+        }
         for (const m of prev) {
           if (!byRoom.has(m.roomId)) byRoom.set(m.roomId, m);
         }
@@ -555,7 +642,10 @@ export default function App() {
     const unsubFriends = subscribeUserFriends(authUser.uid, (remoteFriends) => {
       setFriends((prev) => {
         const byId = new Map<string, SavedFriend>();
-        for (const f of remoteFriends) byId.set(f.id, f);
+        const localById = new Map(prev.map((f) => [f.id, f]));
+        for (const f of remoteFriends) {
+          byId.set(f.id, { ...f, avatar: f.avatar ?? localById.get(f.id)?.avatar });
+        }
         for (const f of prev) {
           if (!byId.has(f.id)) byId.set(f.id, f);
         }
@@ -576,6 +666,43 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, authUser]);
+
+  // Tell the server who this connection is so friend messages reach us (also after reconnects).
+  useEffect(() => {
+    if (!connected || !profile) return;
+    sendEvent({
+      type: 'presence:hello',
+      profileId: profile.id,
+      nickname: profile.nickname,
+      secret: getDeviceSecret(),
+    });
+  }, [connected, profile?.id, profile?.nickname, sendEvent]);
+
+  const unreadByFriend = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [friendId, last] of Object.entries(dmLast)) {
+      if (last && last.senderId !== profile?.id && last.sentAt > (dmReadAt[friendId] ?? 0)) {
+        out[friendId] = 1;
+      }
+    }
+    return out;
+  }, [dmLast, dmReadAt, profile?.id]);
+
+  const openFriendChat = useCallback(
+    (friendId: string) => {
+      uiSound.playTap();
+      setDmErrors((prev) => {
+        const { [friendId]: _removed, ...rest } = prev;
+        return rest;
+      });
+      setOpenChatFriendId(friendId);
+      sendEvent({ type: 'dm:history', friendId });
+      markChatRead(friendId);
+    },
+    [sendEvent, markChatRead]
+  );
+
+  const openChatFriend = openChatFriendId ? friends.find((f) => f.id === openChatFriendId) ?? null : null;
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -638,26 +765,9 @@ export default function App() {
   };
 
   return (
-    <MapsProvider>
     <div className="min-h-screen bg-[#0F1115] text-[#F4F1EA] flex flex-col">
-      {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
       {/* Clean 3-Zone Top Bar */}
-      <header className="border-b border-white/8 px-4 sm:px-8 py-4 flex items-center justify-between gap-8">
+      <header className="relative z-20 border-b border-white/8 bg-[#0F1115]/75 backdrop-blur-md px-4 sm:px-8 py-4 flex items-center justify-between gap-8">
         <button
           type="button"
           onClick={() => {
@@ -731,23 +841,29 @@ export default function App() {
             queueCount={queueCount}
             isSearching={isSearching}
             waitingMessage={waitingMessage}
+            queueInfo={isSearching ? queueInfo : null}
             createdRoomCode={createdRoomCode}
             roomError={roomError}
             friends={friends}
             matchHistory={matchHistory}
             isSignedIn={Boolean(authUser)}
             onGoogleSignIn={() => void handleGoogleSignIn()}
+            unreadByFriend={unreadByFriend}
+            lastMessageByFriend={dmLast}
+            onOpenChat={openFriendChat}
             onEditProfile={() => setScreen('SETUP')}
             onJoinQueue={() => {
               uiSound.playTap();
               setRoomError(null);
               setCreatedRoomCode(null);
+              setQueueInfo(null);
               sendEvent({ type: 'queue:join', profile: activeProfile, seenQuestionIds });
             }}
             onCancelQueue={() => {
               uiSound.playTap();
               setIsSearching(false);
               setWaitingMessage(null);
+              setQueueInfo(null);
               sendEvent({ type: 'queue:leave' });
             }}
             onStartPractice={() => {
@@ -815,7 +931,20 @@ export default function App() {
           />
         )}
       </main>
+
+      {openChatFriend && profile && (
+        <FriendChatPanel
+          friend={openChatFriend}
+          myId={profile.id}
+          messages={dmThreads[openChatFriend.id]}
+          error={dmErrors[openChatFriend.id] ?? null}
+          onSend={(text) => sendEvent({ type: 'dm:send', friendId: openChatFriend.id, text })}
+          onClose={() => {
+            markChatRead(openChatFriend.id);
+            setOpenChatFriendId(null);
+          }}
+        />
+      )}
     </div>
-    </MapsProvider>
   );
 }

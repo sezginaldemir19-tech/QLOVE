@@ -22,6 +22,85 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Match result: confetti for very high harmony */
+@keyframes qlove-confetti-fall {
+  0% {
+    transform: translate3d(0, -20px, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(30px, 420px, 0) rotate(540deg);
+    opacity: 0;
+  }
+}
+.qlove-confetti {
+  animation-name: qlove-confetti-fall;
+  animation-timing-function: cubic-bezier(0.25, 0.6, 0.4, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qlove-confetti {
+    display: none;
+  }
+}
+
+/* Sideways-swipe rows (avatar picker): smooth momentum on iOS, no visible scrollbar */
+.qlove-hscroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+}
+.qlove-hscroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Cinematic city hero: slow Ken Burns drift + tagline fade-in */
+@keyframes qlove-kenburns {
+  0% {
+    transform: scale(1.08) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.2) translate3d(-2%, -2%, 0);
+  }
+}
+.qlove-kenburns {
+  animation: qlove-kenburns 24s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes qlove-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.qlove-fade-up {
+  animation: qlove-fade-up 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qlove-kenburns,
+  .qlove-fade-up {
+    animation: none;
+  }
+}
+
+/* Dark look for the free OpenStreetMap tiles (only the tiles; markers keep their colors) */
+.qlove-dark-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.35);
+}
+.qlove-dark-map .leaflet-control-attribution {
+  background: rgba(15, 17, 21, 0.75);
+  color: #94a3b8;
+  font-size: 10px;
+}
+.qlove-dark-map .leaflet-control-attribution a {
+  color: #2ec4b6;
+}
+
 @property --qlove-angle {
   syntax: "<angle>";
   initial-value: 0deg;

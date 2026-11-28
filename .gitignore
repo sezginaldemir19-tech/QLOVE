@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+# Local chat/friendship store (server/socialStore.ts) — contains user messages
+data/
+# Local tooling and full-code dumps (not part of the app)
+.claude/
+QLOVE_ALL_CODE.txt
+public/QLOVE_ALL_CODE.txt

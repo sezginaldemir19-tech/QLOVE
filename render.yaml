@@ -1,0 +1,18 @@
+# Render "Blueprint": free web service for QLove (Express + WebSocket + built Vite client).
+# In Render: New → Blueprint → pick this GitHub repo. Then set GEMINI_API_KEY in the dashboard.
+services:
+  - type: web
+    name: qlove
+    runtime: node
+    plan: free
+    # Dev dependencies (vite, tsx, tailwind) are needed to build and to run server.ts.
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY
+        sync: false # entered by hand in the Render dashboard, never committed
