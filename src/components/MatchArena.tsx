@@ -88,9 +88,10 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
     <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
       {/* Match Scoreboard Header */}
       <div className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl p-4 sm:p-5">
-        <div className="grid grid-cols-3 items-center gap-4">
-          {/* You */}
-          <div className="flex items-center gap-3">
+        {/* Side columns share what is left; the harmony score in the middle keeps its own width */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-4">
+          {/* You: avatar above the name on phones, beside it on wider screens */}
+          <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-3 min-w-0 text-center sm:text-left">
             <ProfileAvatarWithAura
               nickname={profile.nickname}
               avatarColor={profile.avatarColor}
@@ -98,16 +99,16 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
               stats={profile.stats}
               size="md"
             />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
+            <div className="min-w-0 max-w-full">
+              <div className="flex items-center justify-center sm:justify-start gap-1.5 min-w-0">
                 <span className="text-sm font-semibold text-slate-100 truncate">
                   {profile.nickname}
                 </span>
-                <GenderIcon gender={profile.gender} className="w-3.5 h-3.5" />
+                <GenderIcon gender={profile.gender} className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono-tabular">
-                <span>{profile.gender === 'female' ? 'Kadın' : 'Erkek'}</span>
-                <span aria-hidden="true">·</span>
+              <div className="flex items-center justify-center sm:justify-start gap-1.5 text-xs text-slate-400 font-mono-tabular whitespace-nowrap">
+                <span className="hidden sm:inline">{profile.gender === 'female' ? 'Kadın' : 'Erkek'}</span>
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
                 <span>Sv.{profile.level}</span>
                 <span aria-hidden="true">·</span>
                 <span className="text-[#F46036] font-bold">{yourScore} p</span>
@@ -119,36 +120,37 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
           </div>
 
           {/* Center Harmony & Round */}
-          <div className="text-center">
-            <div className="text-xs text-slate-400 font-mono-tabular">
-              Soru {Math.min(roundIndex + 1, totalRounds)} / {totalRounds}
+          <div className="text-center whitespace-nowrap px-1">
+            <div className="text-[11px] sm:text-xs text-slate-400 font-mono-tabular">
+              Soru {Math.min(roundIndex + 1, totalRounds)}/{totalRounds}
             </div>
             <motion.div
               key={harmonyScore}
               initial={shouldReduceMotion ? false : { opacity: 0.7, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.2, ease: EASE_OUT }}
-              className="mt-1 font-display text-lg sm:text-xl font-bold text-[#2EC4B6] font-mono-tabular"
+              className="mt-1 font-display text-xl font-bold text-[#2EC4B6] font-mono-tabular leading-none"
             >
-              %{harmonyScore} Uyum
+              %{harmonyScore}
             </motion.div>
+            <div className="mt-0.5 text-[10px] sm:text-xs uppercase tracking-[0.15em] text-[#2EC4B6]/80">Uyum</div>
           </div>
 
-          {/* Opponent */}
-          <div className="flex items-center justify-end gap-3 text-right">
-            <div className="min-w-0">
-              <div className="flex items-center justify-end gap-1.5 min-w-0">
-                <GenderIcon gender={opponent.gender} className="w-3.5 h-3.5" />
+          {/* Opponent: mirrored (avatar above on phones, on the right on wider screens) */}
+          <div className="flex flex-col-reverse sm:flex-row items-center sm:justify-end gap-1.5 sm:gap-3 min-w-0 text-center sm:text-right">
+            <div className="min-w-0 max-w-full">
+              <div className="flex items-center justify-center sm:justify-end gap-1.5 min-w-0">
+                <GenderIcon gender={opponent.gender} className="w-3.5 h-3.5 shrink-0" />
                 <span className="text-sm font-semibold text-slate-100 truncate">
                   {opponent.nickname}
                 </span>
               </div>
-              <div className="flex items-center justify-end gap-1.5 text-xs text-slate-400 font-mono-tabular">
+              <div className="flex items-center justify-center sm:justify-end gap-1.5 text-xs text-slate-400 font-mono-tabular whitespace-nowrap">
                 <span className="text-[#2EC4B6] font-bold">{opponentScore} p</span>
                 <span aria-hidden="true">·</span>
                 <span>Sv.{opponent.level}</span>
-                <span aria-hidden="true">·</span>
-                <span>{opponent.gender === 'female' ? 'Kadın' : 'Erkek'}</span>
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline">{opponent.gender === 'female' ? 'Kadın' : 'Erkek'}</span>
               </div>
               <div className="hidden sm:flex justify-end mt-0.5">
                 <ProfileBadgesStrip stats={opponent.stats} compact />
@@ -381,13 +383,16 @@ export const MatchArena: React.FC<MatchArenaProps> = ({
             transition={{ duration: 0.22, ease: EASE_OUT }}
             className="bg-[#181B22]/80 backdrop-blur-md border border-white/10 shadow-2xl shadow-black/40 rounded-2xl p-6 sm:p-7 space-y-5"
           >
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5">
-                <InterestIcon interest={question.interest} className="w-3.5 h-3.5 text-[#F46036]" />
-                <span>Tur Sonucu · {question.interestLabel}</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <InterestIcon interest={question.interest} className="w-3.5 h-3.5 shrink-0 text-[#F46036]" />
+                <span className="truncate">
+                  <span className="hidden sm:inline">Tur Sonucu · </span>
+                  {question.interestLabel}
+                </span>
               </span>
-              <span className="font-mono-tabular text-[#2EC4B6] font-semibold">
-                Güncel Uyum %{reveal.harmonyScore}
+              <span className="shrink-0 whitespace-nowrap font-mono-tabular text-[#2EC4B6] font-semibold">
+                Uyum %{reveal.harmonyScore}
               </span>
             </div>
 
