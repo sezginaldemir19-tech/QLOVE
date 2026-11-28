@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Heart, LogIn, LogOut } from 'lucide-react';
+import { Download, Heart, LogIn, LogOut, Share, Volume2, VolumeX, X } from 'lucide-react';
+import { useInstallPrompt } from './utils/installPrompt';
 import { DecisionAndChat } from './components/DecisionAndChat';
 import { LobbyView, type SavedFriend } from './components/LobbyView';
 import { MatchArena } from './components/MatchArena';
@@ -93,6 +94,8 @@ export default function App() {
 
   const [screen, setScreen] = useState<ScreenView>(() => (profile ? 'LOBBY' : 'SETUP'));
   const [muted, setMuted] = useState(false);
+  const { canInstall, install } = useInstallPrompt();
+  const [showIosInstall, setShowIosInstall] = useState(false);
   const [connected, setConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState(1);
   const [queueCount, setQueueCount] = useState(0);
@@ -767,7 +770,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0F1115] text-[#F4F1EA] flex flex-col">
       {/* Clean 3-Zone Top Bar */}
-      <header className="relative z-20 border-b border-white/8 bg-[#0F1115]/75 backdrop-blur-md px-4 sm:px-8 py-4 flex items-center justify-between gap-8">
+      <header className="relative z-20 border-b border-white/8 bg-[#0F1115]/75 backdrop-blur-md px-4 sm:px-8 py-4 flex items-center justify-between gap-3 sm:gap-8">
         <button
           type="button"
           onClick={() => {
@@ -788,6 +791,21 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {canInstall && (
+            <button
+              type="button"
+              onClick={() => {
+                void install().then((r) => {
+                  if (r === 'ios') setShowIosInstall(true);
+                });
+              }}
+              title="QLove'u telefonuna uygulama olarak ekle"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F46036] hover:bg-[#ff7350] text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Yükle</span>
+            </button>
+          )}
           {authUser ? (
             <button
               type="button"
@@ -809,19 +827,64 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181B22] border border-white/15 hover:border-[#2EC4B6] text-xs font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5 text-[#2EC4B6]" aria-hidden="true" />
-              <span>{authBusy ? 'Bağlanıyor...' : 'Google ile Giriş'}</span>
+              <span>
+                {authBusy ? (
+                  'Bağlanıyor...'
+                ) : (
+                  <>
+                    <span className="hidden sm:inline">Google ile </span>Giriş
+                  </>
+                )}
+              </span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setMuted(uiSound.toggleMute())}
-            className="px-3.5 py-1.5 rounded-lg bg-[#181B22] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-[#181B22] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            {muted ? 'Sesi Aç' : 'Sesi Kapat'}
+            {muted ? <VolumeX className="w-3.5 h-3.5" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />}
+            <span className="hidden sm:inline">{muted ? 'Sesi Aç' : 'Sesi Kapat'}</span>
           </button>
         </div>
       </header>
+
+      {showIosInstall && (
+        // iPhone Safari has no install dialog: show the two taps it takes.
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4" onClick={() => setShowIosInstall(false)}>
+          <div
+            role="dialog"
+            aria-label="QLove'u ana ekrana ekle"
+            onClick={(e) => e.stopPropagation()}
+            className="qlove-fade-up w-full max-w-sm rounded-2xl border border-white/10 bg-[#181B22] p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <img src="/icon-192.png" alt="" className="w-11 h-11 rounded-xl" />
+                <div>
+                  <p className="font-display text-lg font-extrabold">QLove'u yükle</p>
+                  <p className="text-xs text-slate-400">Ana ekranında uygulama gibi açılır</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowIosInstall(false)} aria-label="Kapat" className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <ol className="mt-4 space-y-3 text-sm text-slate-200">
+              <li className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F46036] text-xs font-bold">1</span>
+                Alttaki <Share className="inline w-4 h-4 text-[#2EC4B6]" aria-label="Paylaş" /> <b>Paylaş</b> butonuna dokun
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F46036] text-xs font-bold">2</span>
+                <b>Ana Ekrana Ekle</b>'yi seç
+              </li>
+            </ol>
+          </div>
+        </div>
+      )}
 
       {authError && (
         <div className="bg-rose-500/10 border-b border-rose-500/30 text-rose-300 px-4 py-2 text-xs text-center">
